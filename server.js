@@ -277,6 +277,60 @@ function scheduleFor(dateStr) {
   return [...standing, ...oneOffs].sort((a, b) => mins(a.time) - mins(b.time));
 }
 
+/* ------------------------------------------------- live schedule (Mariana Tek) */
+
+/**
+ * When Mariana Tek is connected, its class schedule IS the schedule: who's
+ * teaching after a swap, pop-ups like Spicy Sunday, cancellations. The sheet
+ * still supplies what Mariana Tek doesn't know about: open cover requests,
+ * trades coaches agreed in the app (flagged until the desk makes them in
+ * Mariana Tek), closures and staff meetings. If Mariana Tek can't be reached,
+ * the sheet's grid is shown instead, labelled as such.
+ */
+async function liveDays(min, max, { fresh = false } = {}) {
+  const out = {};
+  let source = 'sheet', syncedAt = null, error = null;
+  if (mariana.enabled()) {
+    try {
+      const r = await mariana.scheduleRange(min, max, { fresh });
+      source = 'mariana'; syncedAt = r.syncedAt;
+      for (const [date, list] of Object.entries(r.days)) out[date] = list.map(x => mtSlot(date, x));
+    } catch (e) { error = e.message; console.error('live schedule:', e.message); }
+  }
+  for (let d = min; d <= max; d = addDays(d, 1)) if (!out[d]) out[d] = scheduleFor(d).map(x => ({ ...x, source: 'sheet' }));
+  return { days: out, source, syncedAt, error };
+}
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+function mtSlot(date, x) {
+  const day = DAYS[new Date(date + 'T12:00:00').getDay()];
+  const at = c => mins(c.time) === x.mins;
+  const changes = (cache.changes || []).filter(c => c.date === date && at(c));
+  const pick = list => list.find(c => c.klass && c.klass === x.name) || list.find(c => !c.klass) || list[0] || null;
+  const pending = pick(changes.filter(c => /^(open|pending)$/i.test(c.status)));
+  const agreed = pick(changes.filter(c => /^(accepted|filled)$/i.test(c.status) && c.to));
+  const closed = (cache.events || []).find(e => e.date === date && /^closed$/i.test(e.kind) && (!e.time || mins(e.time) === x.mins));
+  const standing = (cache.schedule || []).some(r => r.day === day && mins(r.time) === x.mins);
+  const coach = x.instructors.join(', ');
+  return {
+    row: null, source: 'mariana', sid: x.sid, day, time: x.time, endTime: x.endTime, mins: x.mins, endMins: x.endMins,
+    klass: x.name, coach, coaches: x.instructors, assisting: '',
+    covered: false, cancelled: x.cancelled, cancelNote: x.cancelled ? 'Cancelled in Mariana Tek' : '',
+    closed: closed ? closed.title : null, popUp: !standing,
+    request: pending ? { row: pending.row, type: pending.type, from: pending.from, to: pending.to, note: pending.note } : null,
+    // Agreed in the app but Mariana Tek still shows someone else: the desk
+    // hasn't made the swap yet, so payroll and the member app don't know.
+    agreed: agreed && !x.instructors.some(n => sameCoach(n, agreed.to)) ? { from: agreed.from, to: agreed.to } : null,
+  };
+}
+
+/** Marks the slots that are this coach's, by name (Staff tab vs Mariana Tek). */
+function markMine(slots, me) {
+  if (!me) return slots;
+  return slots.map(x => ({ ...x, mine: (x.coaches || [x.coach]).concat(String(x.assisting || '').split(/\s*,\s*/))
+    .some(n => n && sameCoach(n, me.name)) }));
+}
+
 /* ------------------------------------------------------------ announcements */
 
 /**
@@ -1150,6 +1204,8 @@ app.get('/api/week', async (req, res) => {
     const monday = new Date(anchor);
     monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
 
+    const mondayIsoStr = new Date(monday.getTime() - monday.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    const live = await liveDays(mondayIsoStr, addDays(mondayIsoStr, 6), { fresh: req.query.fresh === '1' });
     const days = [];
     for (let i = 0; i < 7; i++) {
       const d = new Date(monday);
@@ -1157,11 +1213,12 @@ app.get('/api/week', async (req, res) => {
       const date = new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
       days.push({
         date, day: DAYS[d.getDay()], label: d.getDate(),
-        slots: scheduleFor(date),
+        slots: live.days[date] || scheduleFor(date),
         events: (cache.events || []).filter(e => e.date === date && !/^closed$/i.test(e.kind)),
       });
     }
-    res.json({ start: days[0].date, end: days[6].date, days, staff: (cache.staff || []).map(s => s.name) });
+    res.json({ start: days[0].date, end: days[6].date, days, staff: (cache.staff || []).map(s => s.name),
+               source: live.source, syncedAt: live.syncedAt, syncError: live.error });
   } catch (e) {
     console.error(e); res.status(500).json({ error: e.message });
   }
@@ -1171,10 +1228,12 @@ app.get('/api/schedule', async (req, res) => {
   try {
     await warm();
     const date = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.date || req.query.date || '')
-      ? (req.query.date) : new Date().toISOString().slice(0, 10);
+      ? (req.query.date) : gymToday();
+    const me = (cache.staff || []).find(s => s.email === String(req.query.email || '').toLowerCase().trim());
+    const live = await liveDays(date, date, { fresh: req.query.fresh === '1' });
     res.json({
-      date,
-      slots: scheduleFor(date),
+      date, source: live.source, syncedAt: live.syncedAt, syncError: live.error,
+      slots: markMine(live.days[date], me),
       events: (cache.events || []).filter(e => e.date === date && !/^closed$/i.test(e.kind)),
       staff: (cache.staff || []).map(s => s.name),
     });
@@ -1416,6 +1475,9 @@ app.get('/api/milestones', async (req, res) => {
     res.status(424).json({ error: e.message });
   }
 });
+// The Schedule mirrors Mariana Tek; keep it fresh without anyone tapping.
+if (mariana.enabled()) mariana.startScheduleSync();
+
 // Walking two weeks of rosters is slow, so do it in the background rather
 // than on a coach's first tap.
 if (mariana.enabled()) {
@@ -1637,20 +1699,54 @@ app.post('/api/privates/book', async (req, res) => {
  */
 const mondayIso = () => mondayOf(gymToday());
 
-/** The things a coach would clock in for today: their classes and privates. */
-async function myDay(me) {
-  const today = gymToday();
-  const classes = scheduleFor(today)
-    .filter(s => !s.cancelled && !s.closed)
-    .filter(s => sameCoach(s.coach, me.name) || (s.assisting && String(s.assisting).split(/\s*,\s*/).some(a => sameCoach(a, me.name))))
-    .map(s => ({ category: 'coaching', time: s.time, mins: mins(s.time), label: `${s.time} ${s.klass || 'Class'}`.trim() }));
+/**
+ * Arrive-early / stay-late defaults for "confirm I taught it": the form opens
+ * at class start minus PRE and class end plus POST, and the coach tweaks.
+ * MAX_EARLY / MAX_LATE bound how far a logged shift may stretch past the
+ * class itself, so a confirm can't become an open-ended timesheet entry.
+ */
+const PRE = { coaching: Number(process.env.CLASS_PRE_MINUTES || 30), private: Number(process.env.PRIVATE_PRE_MINUTES || 30) };
+const POST = { coaching: Number(process.env.CLASS_POST_MINUTES || 15), private: Number(process.env.PRIVATE_POST_MINUTES || 15) };
+const MAX_EARLY = Number(process.env.LOG_MAX_EARLY_MINUTES || 90);
+const MAX_LATE = Number(process.env.LOG_MAX_LATE_MINUTES || 90);
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const clamp = m => Math.max(0, Math.min(1439, m));
+
+/** What a coach taught (or will) on `date`: their classes and privates,
+ *  each with suggested in/out times and whether it's already on the clock. */
+async function myDay(me, date = gymToday(), { withShifts = true } = {}) {
+  const live = await liveDays(date, date);
+  const classes = markMine(live.days[date] || [], me)
+    .filter(x => x.mine && !x.cancelled && !x.closed)
+    .map(x => {
+      const start = x.mins != null ? x.mins : mins(x.time);
+      const end = x.endMins != null ? x.endMins : start + 60;
+      return { category: 'coaching', time: x.time, endTime: x.endTime || null, startMins: start, endMins: end,
+               label: `${x.time} ${x.klass || 'Class'}`.trim() };
+    });
   let privates = [];
   try {
-    const d = await mariana.privates({ today });
-    privates = (d.today || []).filter(u => u.coaches.some(n => sameCoach(n, me.name)))
-      .map(u => ({ category: 'private', time: u.time, mins: u.mins, label: `${u.time} Private: ${u.client}` }));
+    const d = await mariana.privates({ today: gymToday() });
+    privates = (d.lessons || []).filter(u => u.date === date && u.coaches.some(n => sameCoach(n, me.name)))
+      .map(u => ({ category: 'private', time: u.time, endTime: u.endTime, startMins: u.mins, endMins: u.endMins,
+                   label: `${u.time} Private: ${u.client}` }));
   } catch (e) { console.error('clock day privates:', e.message); }
-  return [...classes, ...privates].sort((a, b) => a.mins - b.mins);
+  const items = [...classes, ...privates].sort((a, b) => a.startMins - b.startMins).map(it => ({
+    ...it, date, key: `${date}|${it.label}`,
+    suggestIn: hhmm(clamp(it.startMins - PRE[it.category])), suggestOut: hhmm(clamp(it.endMins + POST[it.category])),
+    earliest: hhmm(clamp(it.startMins - MAX_EARLY)), latest: hhmm(clamp(it.endMins + MAX_LATE)),
+  }));
+  if (withShifts && mariana.enabled()) {
+    try {
+      const shifts = await mariana.shiftsOn(me, sameCoach, date) || [];
+      for (const it of items) {
+        // Any shift overlapping the class counts: a live clock-in covers it too.
+        const hit = shifts.find(sh => sh.start < it.endMins && sh.end > it.startMins);
+        if (hit) it.logged = { in: hit.in, out: hit.out, open: hit.open };
+      }
+    } catch (e) { console.error('clock day shifts:', e.message); }
+  }
+  return items;
 }
 
 async function clockMe(req, res) {
@@ -1667,7 +1763,7 @@ app.get('/api/clock', async (req, res) => {
     const me = await clockMe(req, res); if (!me) return;
     const [status, day] = await Promise.all([
       mariana.clockStatus(me, sameCoach, mondayIso()),
-      myDay(me),
+      myDay(me, gymToday()),
     ]);
     res.json({ enabled: true, today: gymToday(), ...status, day });
   } catch (e) {
@@ -1696,6 +1792,59 @@ app.post('/api/clock/out', async (req, res) => {
     res.json(r);
   } catch (e) {
     console.error('clock out:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+/** A coach's classes and privates on any date, with logged status. */
+app.get('/api/clock/day', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const date = ISO.test(req.query.date || '') ? req.query.date : gymToday();
+    res.json({ date, items: await myDay(me, date) });
+  } catch (e) {
+    console.error('clock day:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+/**
+ * "I taught it": record a class or private with the coach's own in/out
+ * times. Only for an item on their own day, within MAX_EARLY/MAX_LATE of it,
+ * already started, not overlapping time already on their sheet.
+ */
+app.post('/api/clock/log', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const { key, start, end } = req.body;
+    const date = String(req.body.date || '');
+    if (!ISO.test(date)) return res.status(400).json({ error: 'Pick a date.' });
+    if (date > gymToday()) return res.status(400).json({ error: 'That hasn\'t happened yet.' });
+    const tm = v => { const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+    const a = tm(start), b = tm(end);
+    if (a == null || b == null) return res.status(400).json({ error: 'Set both times.' });
+    if (b <= a) return res.status(400).json({ error: 'Clock-out has to be after clock-in.' });
+
+    const items = await myDay(me, date);
+    const it = items.find(x => x.key === key);
+    if (!it) return res.status(403).json({ error: 'That class isn\'t one of yours on that day in Mariana Tek. Refresh and try again.' });
+    if (it.logged) return res.status(409).json({ error: `Already on your timesheet: ${it.logged.in}–${it.logged.out || 'now'}.` });
+    if (a < it.startMins - MAX_EARLY || b > it.endMins + MAX_LATE)
+      return res.status(400).json({ error: `Logged time can run ${MAX_EARLY} minutes before and ${MAX_LATE} after the ${it.category === 'private' ? 'lesson' : 'class'}. Anything more, ask Kendall to add it.` });
+    const nowM = mins(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date()).replace(/[  ]/g, ' '));
+    if (date === gymToday() && it.startMins > nowM) return res.status(400).json({ error: 'That one hasn\'t started yet. Confirm it once it\'s done.' });
+    if (date === gymToday() && b > nowM + 5) return res.status(400).json({ error: 'Clock-out is later than now. Set it to when you left, or use Clock in instead.' });
+
+    const shifts = await mariana.shiftsOn(me, sameCoach, date) || [];
+    const clash = shifts.find(sh => sh.start < b && sh.end > a);
+    if (clash) return res.status(409).json({ error: `That overlaps time already on your sheet (${clash.in}–${clash.out || 'now'}). Adjust the times.` });
+
+    const r = await mariana.logShift(me, sameCoach, { category: it.category, date, start: hhmm(a), end: hhmm(b),
+      note: `${it.label} · logged in app` });
+    console.log(`logged ${me.name} ${date} ${hhmm(a)}-${hhmm(b)} ${it.label}${r.patched ? ' (patched)' : ''}`);
+    res.json(r);
+  } catch (e) {
+    console.error('clock log:', e.message);
     res.status(424).json({ error: e.message });
   }
 });

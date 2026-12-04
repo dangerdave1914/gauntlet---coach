@@ -164,6 +164,43 @@ fields are sent in the same format as the gym's existing bookings, and
 Mariana Tek's own error is shown if it refuses. Clients out of lessons can't be
 picked; with `MT_PACK_URL` set they get a "Send pack link" button.
 
+### Schedule from Mariana Tek
+
+With `MT_API_KEY` set, the **Schedule** (day and week) shows Mariana Tek's
+class schedule, not the sheet grid: instructor swaps made at the desk, pop-up
+classes (Spicy Sunday, events added as classes), cancellations and class end
+times all come through. The server re-reads two weeks of it every
+`SCHEDULE_REFRESH_MIN` (10) minutes; the app refreshes every 5 minutes while
+open and whenever it's brought back up, and ↻ pulls right now.
+
+The sheet still adds what Mariana Tek doesn't know: cover requests, trades
+agreed in the app (flagged **"not in Mariana Tek yet"** until the desk makes
+the swap there, since payroll and the member app follow Mariana Tek), closures
+and meetings. Classes that aren't on the standing grid get a **Pop-up** tag.
+The sheet grid is only a fallback now, shown (and labelled) if Mariana Tek
+can't be reached; Assign/Edit/Delete and + Add class slot are hidden while
+the schedule comes from Mariana Tek.
+
+### Confirming a class or private (log hours)
+
+On your own classes and privates (any day up to today), **Log hours** opens a
+form with the date and class already set, In at 30 minutes before and Out at
+15 after (`CLASS_PRE_MINUTES` / `CLASS_POST_MINUTES`, `PRIVATE_PRE_MINUTES` /
+`PRIVATE_POST_MINUTES`). Nudge the times and confirm: the shift goes into
+Mariana Tek's Time Clock with those times, the right shift type, and a note
+"… · logged in app" so admins can tell it apart from a live punch.
+
+Guard rails, all enforced on the server:
+- only your own classes/privates, as Mariana Tek has them that day
+- not before the class has started; Out can't be later than now
+- at most `LOG_MAX_EARLY_MINUTES` (90) before and `LOG_MAX_LATE_MINUTES` (90) after
+- refused if it overlaps time already on your sheet (including a live clock-in), so nothing is paid twice
+- if Mariana Tek saves the shift but drops the times, the app removes it and says so
+
+Adding a shift with set times needs the key's **manage shifts** permission.
+`MT_SHIFT_TIME_FIELDS=start_field,end_field` overrides the time field names if
+Mariana Tek's differ from what the app reads off an existing shift.
+
 ### Time clock
 
 Today's **Schedule** opens with a Time Clock card. Coaches clock in and out of
