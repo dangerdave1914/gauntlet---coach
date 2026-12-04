@@ -23,6 +23,9 @@
  *   MT_SESSION_INCLUDE   (optional) e.g. employee_public_profiles, for instructor names
  *   MT_PACK_URL          (optional) Mariana Tek link where clients buy a private pack
  *   MT_CHECKIN_PATHS     (optional) check-in endpoint suffixes to try, default check_in,check-in
+ *   MT_SHIFT_TYPES       (optional) pin categories to shift type ids, e.g. coaching:12,private:13,admin:14
+ *   MT_EMPLOYEE_IDS      (optional) pin staff to Mariana Tek employee ids, e.g. david@x.com:123
+ *   MT_TIMECLOCK_PATH    (optional) defaults to /time_clock_shifts
  *   TV_URL               (optional) the lobby TV Worker. Defaults to
  *                        https://gauntlet-bingo.dangerdave1914.workers.dev
  *   PORT                 (App Platform sets this automatically)
@@ -1580,6 +1583,7 @@ app.get('/api/privates', async (req, res) => {
       enabled: true, ...d,
       clients: scoped ? d.clients.filter(c => c.coaches.some(mine)) : d.clients,
       upcoming: scoped ? d.upcoming.filter(u => u.coaches.some(mine)) : d.upcoming,
+      today: (d.today || []).filter(u => !scoped || u.coaches.some(mine)),
       // Coaches book their own privates; schedulers pick any coach.
       coaches: all ? d.coaches : d.coaches.filter(c => c.pid === myPid),
       myPid,
@@ -1620,6 +1624,89 @@ app.post('/api/privates/book', async (req, res) => {
     if (e.conflict) return res.status(409).json({ error: e.message, conflict: true, codes: e.codes });
     res.status(424).json({ error: e.message });
   }
+});
+
+/* ------------------------------------------------------------ time clock */
+
+/**
+ * Coaches clock in and out from the app, straight into Mariana Tek's Time
+ * Clock, tagged Coaching / Private Lesson / Admin (Mariana Tek shift types),
+ * which is what the payroll report splits pay rates on. A coach can only
+ * clock themselves: the employee is looked up server-side from their Staff
+ * tab name, never taken from the phone.
+ */
+const mondayIso = () => mondayOf(gymToday());
+
+/** The things a coach would clock in for today: their classes and privates. */
+async function myDay(me) {
+  const today = gymToday();
+  const classes = scheduleFor(today)
+    .filter(s => !s.cancelled && !s.closed)
+    .filter(s => sameCoach(s.coach, me.name) || (s.assisting && String(s.assisting).split(/\s*,\s*/).some(a => sameCoach(a, me.name))))
+    .map(s => ({ category: 'coaching', time: s.time, mins: mins(s.time), label: `${s.time} ${s.klass || 'Class'}`.trim() }));
+  let privates = [];
+  try {
+    const d = await mariana.privates({ today });
+    privates = (d.today || []).filter(u => u.coaches.some(n => sameCoach(n, me.name)))
+      .map(u => ({ category: 'private', time: u.time, mins: u.mins, label: `${u.time} Private: ${u.client}` }));
+  } catch (e) { console.error('clock day privates:', e.message); }
+  return [...classes, ...privates].sort((a, b) => a.mins - b.mins);
+}
+
+async function clockMe(req, res) {
+  if (!mariana.enabled()) { res.status(400).json({ error: 'Mariana Tek isn\'t connected.' }); return null; }
+  const email = String(req.body.email || req.query.email || '').toLowerCase().trim();
+  await warm();
+  const me = (cache.staff || []).find(s => s.email === email);
+  if (!me) { res.status(403).json({ error: 'Register as staff to use the time clock.' }); return null; }
+  return me;
+}
+
+app.get('/api/clock', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const [status, day] = await Promise.all([
+      mariana.clockStatus(me, sameCoach, mondayIso()),
+      myDay(me),
+    ]);
+    res.json({ enabled: true, today: gymToday(), ...status, day });
+  } catch (e) {
+    console.error('clock:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+app.post('/api/clock/in', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const r = await mariana.clockIn(me, sameCoach, { category: req.body.category, note: req.body.note });
+    console.log(`clock in ${me.name} · ${r.type}${req.body.note ? ' · ' + req.body.note : ''}${r.switched ? ' (switched)' : ''}`);
+    res.json(r);
+  } catch (e) {
+    console.error('clock in:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+app.post('/api/clock/out', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const r = await mariana.clockOut(me, sameCoach);
+    console.log(`clock out ${me.name}`);
+    res.json(r);
+  } catch (e) {
+    console.error('clock out:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+/** Shift type names and record field names, no values. Any registered coach,
+ *  since it only shows their own match and the gym's category names. */
+app.get('/api/clock/probe', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    res.json(await mariana.probeClock(me, sameCoach));
+  } catch (e) { res.status(424).json({ error: e.message }); }
 });
 
 /** Field names only, for wiring up against the live API. Schedulers only. */

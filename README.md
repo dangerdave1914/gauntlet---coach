@@ -41,6 +41,8 @@ App-Level Environment Variables:
 | `MT_API_KEY` | Mariana Tek Admin API key, for the Members pane — mark **Encrypt** |
 | `MT_SUBDOMAIN` | optional, defaults to `gauntletfitness` |
 | `MT_LOCATION` | optional, defaults to `48717` |
+| `MT_SHIFT_TYPES` | optional, pin time clock categories to shift type ids: `coaching:12,private:13,admin:14` |
+| `MT_EMPLOYEE_IDS` | optional, pin staff to Mariana Tek employees: `email:employeeId,...` |
 
 Script Properties on the Apps Script side also need `NOTIFY_TO` — comma-separated
 emails that get alerted when a coach files a note or swap request.
@@ -161,6 +163,47 @@ themselves, matched by name between the Staff tab and Mariana Tek. Booking
 fields are sent in the same format as the gym's existing bookings, and
 Mariana Tek's own error is shown if it refuses. Clients out of lessons can't be
 picked; with `MT_PACK_URL` set they get a "Send pack link" button.
+
+### Time clock
+
+Today's **Schedule** opens with a Time Clock card. Coaches clock in and out of
+Mariana Tek's own Time Clock (the same one as the Biz app and Admin → Time
+Clock), so the **Employee Payroll** report sees these shifts like any others.
+
+Every punch is tagged with one of three Mariana Tek **shift types**, which is
+how payroll tells the pay rates apart:
+
+| App category | Matches a shift type named… |
+|---|---|
+| Coaching | coach / instructor / class (but not "private") |
+| Private Lesson | private / personal |
+| Admin | admin / office / front desk |
+
+If any are missing, the card says so. Add them in Mariana Tek Admin → Time
+Clock → Edit Shift Types, or pin them with `MT_SHIFT_TYPES=coaching:12,private:13,admin:14`.
+
+- **Your classes today** (standing grid + covers, from the Schedule) and **your
+  privates today** (from Appointments) are listed with a one-tap **Clock in**.
+  Your own class cards also get a Clock in button. The note on the shift is
+  the class or client, e.g. "5:30 PM The Gauntlet 45", so Kendall can see what
+  each stretch was for.
+- **Clock in · Admin** for admin time, **Other…** for anything off the list.
+- Clocking in while already on the clock closes the open shift first, so each
+  stretch carries exactly one pay category.
+- The card shows this week's hours by category, so a coach can check them
+  before payroll runs.
+- Mariana Tek stamps the time when the request lands. A missed or wrong punch
+  is fixed by an admin in Time Clock → Add Shift / edit.
+
+A coach only ever clocks **themselves**: the Mariana Tek employee is looked up
+on the server from their Staff tab name (via the private-lesson coaches, then
+`/employees`). If a name doesn't match, set `MT_EMPLOYEE_IDS=email:employeeId,...`.
+Identity is still the typed email, so the same Cloudflare Access caveat applies.
+
+The API key needs the **manage shifts** permission (to punch on a coach's
+behalf). Without it, the card shows Mariana Tek's refusal and the Biz app is the
+fallback. `/api/clock/probe?email=<your email>` lists the shift type names, whether
+you were matched to an employee, and the shift record's field **names**.
 
 First run: after setting `MT_API_KEY`, open
 `/api/members/probe?email=<a scheduler's email>`. It returns field **names**
