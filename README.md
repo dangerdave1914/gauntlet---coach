@@ -181,6 +181,29 @@ The sheet grid is only a fallback now, shown (and labelled) if Mariana Tek
 can't be reached; Assign/Edit/Delete and + Add class slot are hidden while
 the schedule comes from Mariana Tek.
 
+### Catching up on past days
+
+Tap the date on the Schedule to jump to any day. On your own class and private
+cards, **Clock in** opens the panel: date, class and your name set; **type of
+work** (Coaching / Private Lesson / Admin, defaulting to the class's); in/out
+times starting 30 before / 15 after; an optional note. Today, before a class
+ends, the panel also offers a live clock-in.
+
+Each past day has a **Your time** card up top: what's already on your
+timesheet that day, and **+ Log other time** for work that wasn't a class
+(admin, an extra private). Other time needs a note saying what it was and runs
+at most `LOG_MAX_FREE_MINUTES` (720).
+
+A banner counts your classes and privates from the last 2 weeks with nothing
+logged; **Review** lists them by day to work through. Logging reaches back
+`LOG_MAX_DAYS_BACK` (31) days; older time goes through Kendall.
+
+**If Mariana Tek answers with an error (500):** its API doesn't publish the
+format for time clock writes, so the app tries the standard JSON:API shapes
+in turn, checks the timesheet before every retry so nothing is saved twice,
+and remembers the shape that works. `/api/clock/probe?email=<you>` shows the
+fields Mariana Tek says it accepts, which shape worked, and its recent refusals.
+
 ### Confirming a class or private (log hours)
 
 On your own classes and privates (any day up to today), **Log hours** opens a
