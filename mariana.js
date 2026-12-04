@@ -101,12 +101,17 @@ const first = (obj, ...keys) => {
   return null;
 };
 
+/** 1050 -> "5:30 PM". */
+const clockLabel = m => { m = ((m % 1440) + 1440) % 1440; const h = Math.floor(m / 60), mm = m % 60;
+  return `${(h % 12) || 12}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+
 /** "2026-11-16T17:30:00-06:00" -> { date: "2026-11-16", time: "5:30 PM", mins } in gym time. */
 function gymClock(iso) {
   const d = new Date(iso);
   if (isNaN(d)) return { date: null, time: '', mins: 9999 };
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d);
-  const time = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).format(d);
+  const time = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).format(d)
+    .replace(/[\u202f\u00a0]/g, ' ');   // newer ICU puts a narrow no-break space before AM/PM
   const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false })
     .format(d).split(':').map(Number);
   return { date, time, mins: h * 60 + m };
@@ -168,12 +173,22 @@ async function sessionsRange(min, max) {
     const start = first(a, 'start_datetime', 'start');
     const clock = gymClock(start);
     const instructor = rel(s, 'employee_public_profiles', idx) || rel(s, 'instructors', idx);
+    const name = displayText(first(a, 'class_type_display', 'class_name', 'name')) || 'Class';
+    const endIso = first(a, 'end_datetime', 'end');
+    // Length: the end timestamp if Mariana Tek gives one, else a duration
+    // field, else the number in the class name ("The Gauntlet 45"), else 60.
+    const durRaw = Number(first(a, 'duration', 'duration_minutes', 'class_duration', 'length'));
+    const fromName = Number((name.match(/(\d{2,3})\s*$/) || [])[1]);
+    const len = endIso ? null : durRaw > 300 ? Math.round(durRaw / 60) : durRaw > 0 ? durRaw : fromName >= 15 && fromName <= 180 ? fromName : 60;
+    const endMins = endIso ? gymClock(endIso).mins : clock.mins + len;
     return {
       id: s.id,
+      endMins,
+      endTime: endIso ? gymClock(endIso).time : clockLabel(endMins),
       date: clock.date || first(a, 'start_date'),
       time: clock.time || first(a, 'start_time') || '',
       mins: clock.mins,
-      name: displayText(first(a, 'class_type_display', 'class_name', 'name')) || 'Class',
+      name,
       capacity: first(a, 'capacity', 'standard_capacity'),
       spots: first(a, 'available_spots', 'available_spot_count', 'remaining_capacity'),
       // instructor_names is a list (a class can have two coaches).
@@ -187,6 +202,46 @@ async function sessionsRange(min, max) {
   // keep only what actually starts inside the range, in gym-local dates.
   .filter(s => s.date && s.date >= min && s.date <= max)
   .sort((x, y) => x.date.localeCompare(y.date) || x.mins - y.mins);
+}
+
+/* ------------------------------------------------------- schedule feed */
+
+/**
+ * The class schedule as Mariana Tek has it, so the app's Schedule shows what
+ * the desk actually published: instructor swaps, pop-ups (Spicy Sunday),
+ * cancellations. Kept warm in the background (SCHEDULE_REFRESH_MIN, default
+ * 10) for yesterday through two weeks out; other dates load on demand.
+ */
+const SCHED_TTL = Number(process.env.SCHEDULE_REFRESH_MIN || 10) * 60 * 1000;
+const schedCache = new Map();    // date -> { at, list }
+let schedSyncedAt = null;
+
+async function scheduleRange(min, max, { fresh = false } = {}) {
+  const dates = [];
+  for (let d = min; d <= max; d = addDaysIso(d, 1)) dates.push(d);
+  const stale = dates.some(d => { const h = schedCache.get(d); return fresh || !h || Date.now() - h.at > SCHED_TTL; });
+  if (stale) {
+    const list = await sessionsRange(min, max);
+    const at = Date.now();
+    for (const d of dates) schedCache.set(d, { at, list: list.filter(x => x.date === d) });
+    schedSyncedAt = new Date(at).toISOString();
+  }
+  const out = {};
+  for (const d of dates) out[d] = schedCache.get(d).list.map(x => ({
+    sid: String(x.id), date: x.date, time: x.time, mins: x.mins, endTime: x.endTime, endMins: x.endMins,
+    name: x.name, instructors: [...new Set(x.instructors)], cancelled: x.cancelled,
+  }));
+  return { days: out, syncedAt: schedSyncedAt };
+}
+
+function startScheduleSync() {
+  const run = () => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    scheduleRange(addDaysIso(today, -1), addDaysIso(today, 14), { fresh: true })
+      .catch(e => console.error('schedule sync:', e.message));
+  };
+  setTimeout(run, 5 * 1000);
+  setInterval(run, SCHED_TTL);
 }
 
 async function rosterFor(sessionId) {
@@ -910,6 +965,7 @@ async function privates({ fresh = false, today } = {}) {
   const clients = new Map();
   const upcomingAll = [];
   const todayAll = [];          // every private today, started or not: what a coach clocks in for
+  const lessonsAll = [];        // every live private in the window, for logging hours on any day
   for (const b of bookings) {
     if (cancelledBooking(b) || !b.customer_id) continue;
     const w = apptWhen(b);
@@ -921,7 +977,14 @@ async function privates({ fresh = false, today } = {}) {
     c.lessons.push({ date: w.date, time: w.time, mins: w.mins, coach: coaches.join(', ') || null, upcoming: future,
                      status: String(b.status || '') });
     clients.set(uid, c);
-    if (w.date === nowDate) todayAll.push({ time: w.time, mins: w.mins, client: c.name, coaches });
+    const endMins = (() => {
+      const et = String(b.end_time || '').match(/^(\d{1,2}):(\d{2})/);
+      if (et && !/T\d/.test(String(b.start_date || ''))) return Number(et[1]) * 60 + Number(et[2]);
+      const d = Number(b.duration || b._svc.duration || 3600);
+      return w.mins + (d > 300 ? Math.round(d / 60) : d);
+    })();
+    lessonsAll.push({ date: w.date, time: w.time, mins: w.mins, endMins, endTime: clockLabel(endMins), client: c.name, coaches });
+    if (w.date === nowDate) todayAll.push({ time: w.time, mins: w.mins, endMins, endTime: clockLabel(endMins), client: c.name, coaches });
     if (future) upcomingAll.push({ date: w.date, time: w.time, mins: w.mins, client: c.name, coach: coaches.join(', ') || null,
                                    coaches, service: b._svc.service_name });
   }
@@ -962,6 +1025,7 @@ async function privates({ fresh = false, today } = {}) {
   const value = {
     from, to, low: PRIVATE_LOW, expiryWarnDays: EXPIRY_WARN_DAYS, clients: out, upcoming: upcomingAll.slice(0, 60), packError,
     today: todayAll.sort((a, b) => a.mins - b.mins), todayDate: nowDate,
+    lessons: lessonsAll,
     services: services.map(s => ({ id: s.id, name: s.service_name,
       minutes: Number(s.duration) > 300 ? Math.round(Number(s.duration) / 60) : Number(s.duration) || null,
       coachIds: (s.providers || []).map(p => String(p && typeof p === 'object' ? p.id : p)) })),
@@ -1366,6 +1430,85 @@ async function clockOut(staff, same) {
   return { ok: true };
 }
 
+/** This employee's shifts that touch `date`, as gym-local minute ranges. */
+async function shiftsOn(staff, same, date) {
+  const empId = await employeeIdFor(staff, same);
+  if (!empId) return null;
+  const { map } = await typeMap();
+  const list = await shiftsFor(empId, addDaysIso(date, -1));
+  const nowIso = new Date().toISOString();
+  return list.filter(s => s.date === date).map(s => {
+    const a = gymClock(s.start), b = gymClock(s.end || nowIso);
+    return { start: a.mins, end: b.date === date ? b.mins : 1440, open: !s.end,
+             in: a.time, out: s.end ? b.time : null, category: catOfType(map, s.type), note: s.note };
+  });
+}
+
+/**
+ * Record a shift after the fact with the coach's own in/out times: the
+ * "confirm I taught it" path. POST /time_clock_shifts with start and end,
+ * like Admin → Time Clock → Add Shift. Field names for the times are taken
+ * from an existing shift record when there is one; the created record is read
+ * back, and if Mariana Tek didn't keep the times it's patched, or removed so
+ * nothing wrong is left on the timesheet.
+ */
+let timeKeys = null;
+async function shiftTimeKeys() {
+  if (timeKeys) return timeKeys;
+  const forced = (process.env.MT_SHIFT_TIME_FIELDS || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (forced.length === 2) return (timeKeys = forced);
+  try {
+    const r = await get(TC_PATH, { page_size: 1 });
+    const a = ((r.data || [])[0] || {}).attributes || {};
+    const keys = Object.keys(a);
+    const st = ['start_datetime', 'clock_in_datetime', 'clock_in_time', 'start', 'started_at', 'clock_in'].find(k => keys.includes(k));
+    const en = ['end_datetime', 'clock_out_datetime', 'clock_out_time', 'end', 'ended_at', 'clock_out'].find(k => keys.includes(k));
+    if (st && en) return (timeKeys = [st, en]);
+  } catch {}
+  return ['start_datetime', 'end_datetime'];       // not cached: try to learn again next time
+}
+
+async function logShift(staff, same, { category, date, start, end, note }) {
+  const cat = CATEGORIES.find(c => c.key === category);
+  if (!cat) throw new Error('Pick Coaching, Private Lesson or Admin.');
+  const empId = await employeeIdFor(staff, same);
+  if (!empId) throw new Error(`"${staff.name}" on the Staff tab doesn't match an employee in Mariana Tek.`);
+  const { map } = await typeMap();
+  const type = map[cat.key];
+  if (!type) throw new Error(`Mariana Tek has no "${cat.label}" shift type yet. Add it in Admin → Time Clock → Edit Shift Types.`);
+  const [sh, sm] = start.split(':').map(Number), [eh, em] = end.split(':').map(Number);
+  const startZ = chicagoToUtcZ(date, sh, sm), endZ = chicagoToUtcZ(date, eh, em);
+  const [kIn, kOut] = await shiftTimeKeys();
+  const attrs = { employee: Number(empId) || empId, location: Number(LOCATION) || LOCATION,
+                  shift_type: Number(type.id) || type.id, [kIn]: startZ, [kOut]: endZ };
+  const n = String(note || '').trim().slice(0, 200);
+  if (n) attrs.note = n;
+
+  let made;
+  try { made = await appt(TC_PATH, {}, { method: 'POST', body: { data: { type: 'time_clock_shifts', attributes: attrs } } }); }
+  catch (e) {
+    if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) throw new Error('Mariana Tek didn\'t answer within 20 seconds. Check your week\'s hours before trying again: it may have saved.');
+    if (e.status === 403) throw new Error('Mariana Tek refused: the API key needs the "manage shifts" permission to add shifts with set times. Ask integrations@marianatek.com.');
+    throw tcError(e, 'in');
+  }
+  const rec = (made && made.data) || {};
+  const id = rec.id != null ? String(rec.id) : null;
+  const near = (a, b) => a && Math.abs(Date.parse(a) - Date.parse(b)) < 2 * 60 * 1000;
+  const kept = r => { const a = (r && r.attributes) || {}; return near(shiftStart(a), startZ) && near(shiftEnd(a), endZ); };
+  if (id && !kept(rec)) {
+    // Mariana Tek took the shift but not the times: try setting them, else undo.
+    try {
+      const p = await appt(`${TC_PATH}/${encodeURIComponent(id)}`, {}, { method: 'PATCH',
+        body: { data: { type: 'time_clock_shifts', id, attributes: { [kIn]: startZ, [kOut]: endZ } } } });
+      if (kept(p && p.data)) return { ok: true, id, type: type.name, patched: true };
+    } catch {}
+    try { await appt(`${TC_PATH}/${encodeURIComponent(id)}`, {}, { method: 'DELETE' }); } catch {}
+    timeKeys = null;
+    throw new Error('Mariana Tek saved the shift without your times, so the app removed it. Nothing is on your timesheet: ask Kendall to add it in Time Clock → Add Shift.');
+  }
+  return { ok: true, id, type: type.name };
+}
+
 /** Field names only, never values: what the time clock records look like. */
 async function probeClock(staff, same) {
   const out = { path: TC_PATH };
@@ -1383,4 +1526,4 @@ async function probeClock(staff, same) {
 
 const uidForToken = cid => tokens.get(String(cid || '')) || null;
 module.exports = { enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
-  clockStatus, clockIn, clockOut, probeClock, CATEGORIES };
+  clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, logShift, clockLabel };

@@ -341,6 +341,20 @@ input[type=text],input[type=date]{
   letter-spacing:.07em;cursor:pointer;
 }
 .slot .acts button.take{background:var(--warn);border-color:var(--warn);color:#1a1200}
+/* ---- schedule sync / logging ---- */
+.sync{display:flex;align-items:center;justify-content:center;gap:8px;margin:-6px 0 12px;font-size:calc(12px * var(--fs));color:var(--chalk)}
+.sync button{border:1px solid var(--line);background:transparent;color:var(--chalk);border-radius:7px;width:30px;height:26px;cursor:pointer}
+.badge-pop{display:inline-block;margin-top:6px;font:600 calc(10px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;
+  padding:2px 7px;border-radius:5px;background:rgba(242,180,65,.18);color:var(--warn)}
+.slot .until{color:var(--chalk);font-size:.85em}
+.logged{margin-top:8px;font-size:calc(12px * var(--fs));color:var(--blue);font-weight:600}
+.lg-row{display:flex;gap:10px}
+.lg-row label{flex:1;font-size:calc(12px * var(--fs));color:var(--chalk);text-transform:uppercase;letter-spacing:.08em}
+.lg-row input{width:100%;margin-top:4px;font-size:calc(18px * var(--fs))}
+.lg-quick{display:flex;gap:6px;margin-top:8px}
+.lg-quick button{flex:1;border:1px solid var(--line);background:transparent;color:var(--white);border-radius:8px;padding:8px 0;
+  font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.05em;cursor:pointer}
+.clock .item button{padding:7px 10px}
 /* ---- time clock ---- */
 .clock{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;margin-bottom:14px}
 .clock.on{border-color:var(--blue);box-shadow:inset 3px 0 0 var(--blue)}
@@ -1761,21 +1775,45 @@ const sched = { date: new Date(), slots: [], staff: [], events: [], view: 'day',
 const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const pretty = d => d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 
-async function loadSchedule() {
+async function loadSchedule({ quiet = false, fresh = false } = {}) {
   if (sched.view === 'week') return loadWeek();
   $('#pane-schedule').classList.remove('week');
-  $('#pane-schedule').innerHTML = '<p class="empty">Loading…</p>';
+  if (!quiet) $('#pane-schedule').innerHTML = '<p class="empty">Loading…</p>';
+  const date = iso(sched.date);
   try {
-    const r = await fetch(`/api/schedule?date=${iso(sched.date)}`);
+    const r = await fetch(`/api/schedule?date=${date}&email=${encodeURIComponent(me.email || '')}${fresh ? '&fresh=1' : ''}`);
     const d = await r.json();
     if (d.error) throw new Error(d.error);
-    sched.slots = d.slots; sched.staff = d.staff || []; sched.events = d.events || []; sched.events = d.events || [];
+    if (iso(sched.date) !== date) return;              // moved to another day meanwhile
+    sched.slots = d.slots; sched.staff = d.staff || []; sched.events = d.events || [];
+    sched.source = d.source; sched.syncedAt = d.syncedAt; sched.syncError = d.syncError;
   } catch (e) {
-    $('#pane-schedule').innerHTML = `<p class="empty">${esc(e.message)}</p>`;
+    if (!quiet) $('#pane-schedule').innerHTML = `<p class="empty">${esc(e.message)}</p>`;
     return;
   }
+  if (!sched.mine || sched.mine.date !== date) sched.mine = null;
   renderSchedule();
+  loadMyDay(date);
 }
+
+/* Your classes and privates on the day you're looking at, and whether each
+ * is already on your timesheet. Drives Clock in / Log hours on the cards. */
+async function loadMyDay(date) {
+  if (!me.email || date > TODAY) { sched.mine = null; return; }
+  try {
+    const r = await fetch(`/api/clock/day?date=${date}&email=${encodeURIComponent(me.email)}`);
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    if (iso(sched.date) !== date) return;
+    sched.mine = d;
+  } catch { sched.mine = null; }
+  if (sched.view === 'day' && !$('#dlg').open) renderSchedule();
+}
+
+// The schedule follows Mariana Tek on its own: every 5 minutes while the app
+// is open, and whenever it comes back to the front.
+setInterval(() => { if (!document.hidden && sched.view === 'day' && !$('#dlg').open) loadSchedule({ quiet: true }); }, 5 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && sched.view === 'day' && !$('#dlg').open) loadSchedule({ quiet: true }); });
 
 /* ---------- time clock ----------
  * Clocks you in and out of Mariana Tek's Time Clock, tagged Coaching,
@@ -1821,9 +1859,11 @@ function clockHtml() {
   // Today's classes and privates; the one you're on is marked, not offered.
   const items = (d.day || []).map(it => {
     const current = on && on.category === it.category && on.note === it.label;
+    const acts = current ? '<span class="tag" style="color:var(--blue)">clocked in</span>'
+      : it.logged ? `<span class="tag" style="color:var(--blue)">✓ ${esc(it.logged.in)}–${esc(it.logged.out || 'now')}</span>`
+      : timeActs(it).join('').replace(/class="clockin"/g, `class="go" ${dis}`).replace(/data-log=/g, `${dis} data-log=`);
     return `<div class="item"><div><span class="tag">${esc(CAT_LABEL[it.category])}</span>${esc(it.label)}</div>
-      ${current ? '<span class="tag" style="color:var(--blue)">clocked in</span>'
-        : `<button class="go" ${dis} data-clock="in" data-cat="${it.category}" data-note="${esc(it.label)}">Clock in</button>`}</div>`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${acts}</div></div>`;
   }).join('');
 
   const adminOn = on && on.category === 'admin';
@@ -1859,6 +1899,7 @@ async function clockPost(url, body) {
   } catch (e) { alert(e.message); }
   clock.busy = false;
   await loadClock();
+  loadMyDay(iso(sched.date));
   if (sched.view === 'day' && iso(sched.date) === TODAY) renderSchedule();   // refresh slot buttons
 }
 
@@ -1890,6 +1931,76 @@ $('#pane-schedule').addEventListener('click', e => {
 // Keep the running time honest while the app sits open.
 setInterval(() => { if (clock.data && clock.data.on) paintClock(); }, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && clock.data) loadClock(); });
+
+/** Buttons for one of your classes/privates: live clock-in today, or log it
+ *  once it's started (any past day), unless it's already on your timesheet. */
+function timeActs(it) {
+  if (!it || it.logged || (clock.data && clock.data.empKnown === false)) return [];
+  const out = [];
+  const nowM = new Date().getHours() * 60 + new Date().getMinutes();
+  const isToday = it.date === TODAY;
+  const started = !isToday || nowM >= it.startMins;
+  const onIt = clock.data && clock.data.on && clock.data.on.note === it.label;
+  // Live clock-in from an hour before until half an hour after.
+  if (isToday && !onIt && nowM >= it.startMins - 60 && nowM < it.endMins + 30)
+    out.push(`<button class="clockin" data-clock="in" data-cat="${it.category}" data-note="${esc(it.label)}">Clock in</button>`);
+  if (started && !onIt) out.push(`<button data-log="${esc(it.key)}">${isToday ? 'Done · log hours' : 'Log hours'}</button>`);
+  return out;
+}
+
+/* "I taught it": date and class are set, times start 30 min before and 15
+ * after; nudge them and save. */
+function logDialog(it) {
+  const fmt = t => { const [h, m] = t.split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+  const toM = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+  const rate = it.category === 'private' ? 'Private Lesson' : 'Coaching';
+  const len = () => { const d = toM($('#lg-out').value) - toM($('#lg-in').value);
+    return d > 0 ? `${Math.floor(d / 60)}h ${String(d % 60).padStart(2, '0')}m` : '—'; };
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `
+    <h2>Log hours</h2>
+    <p class="sub">${esc(pretty(new Date(it.date + 'T12:00:00')))}<br>${esc(it.label)}${it.endTime ? ' · until ' + esc(it.endTime) : ''}</p>
+    <div class="lg-row"><label>In<input type="time" id="lg-in" value="${it.suggestIn}" min="${it.earliest}"></label>
+      <label>Out<input type="time" id="lg-out" value="${it.suggestOut}" max="${it.latest}"></label></div>
+    <div class="lg-quick">
+      <button data-q="in" data-d="-15">In −15</button><button data-q="in" data-d="15">In +15</button>
+      <button data-q="out" data-d="-15">Out −15</button><button data-q="out" data-d="15">Out +15</button></div>
+    <p class="sub" id="lg-len" style="margin-top:8px"></p>
+    <button class="primary" id="lg-go" style="width:100%;padding:13px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;margin-top:6px;cursor:pointer">Confirm · add to timesheet</button>
+    <div class="err" id="err"></div>`;
+  const upd = () => { $('#lg-len').textContent = `${len()} · ${rate} rate`; };
+  upd();
+  $('#lg-in').oninput = upd; $('#lg-out').oninput = upd;
+  $('#sheet').querySelectorAll('.lg-quick button').forEach(b => b.onclick = () => {
+    const el = $(b.dataset.q === 'in' ? '#lg-in' : '#lg-out');
+    const t = Math.max(0, Math.min(1439, toM(el.value) + Number(b.dataset.d)));
+    el.value = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; upd();
+  });
+  $('#lg-go').onclick = async () => {
+    const start = $('#lg-in').value, end = $('#lg-out').value;
+    $('#lg-go').disabled = true; $('#lg-go').textContent = 'Saving…'; $('#err').textContent = '';
+    try {
+      const r = await fetch('/api/clock/log', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: me.email, key: it.key, date: it.date, start, end }) });
+      const d = await r.json();
+      if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+      $('#sheet').innerHTML = `<h2>Logged</h2><p class="sub">${esc(fmt(start))}–${esc(fmt(end))} · ${esc(it.label)} · ${rate}</p>
+        <button id="lg-ok" style="width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--white);cursor:pointer">Done</button>`;
+      $('#lg-ok').onclick = () => $('#dlg').close();
+      loadMyDay(iso(sched.date)); loadClock();
+    } catch (e) {
+      $('#err').textContent = e.message;
+      $('#lg-go').disabled = false; $('#lg-go').textContent = 'Confirm · add to timesheet';
+    }
+  };
+}
+
+$('#pane-schedule').addEventListener('click', e => {
+  const b = e.target.closest('button[data-log]'); if (!b) return;
+  const items = [...((sched.mine && sched.mine.items) || []), ...((clock.data && clock.data.day) || [])];
+  const it = items.find(x => x.key === b.dataset.log);
+  if (it) logDialog(it);
+});
 
 const viewToggle = () => `<div class="viewtog" id="viewtog">
     <button data-view="day" aria-pressed="${sched.view === 'day'}">Day</button>
@@ -1946,6 +2057,7 @@ function renderWeek() {
           ${slot.klass ? `<span class="c">${esc(slot.klass)}</span>` : ''}
           ${slot.cancelled ? `<span class="tag">${esc(slot.cancelNote)}</span>` : ''}
           ${slot.request ? '<span class="tag">needs cover</span>' : ''}
+          ${slot.popUp && slot.source === 'mariana' ? '<span class="tag">pop-up</span>' : ''}
         </div>`;
       else if (evt) card = `<div class="wk-card evt">
           <span class="n">${esc(evt.title)}</span>
@@ -1969,7 +2081,7 @@ function renderWeek() {
       ${head}${body}
     </div></div>
     ${untimed}
-    <p class="hint">Swipe the grid sideways · switch to Day to assign or swap</p>`;
+    <p class="hint">Swipe the grid sideways · switch to Day to swap or log hours${w.source === 'mariana' ? ' · from Mariana Tek' : ''}</p>`;
 
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 7); loadWeek(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 7); loadWeek(); };
@@ -1990,6 +2102,13 @@ function renderSchedule() {
       <div class="label">${esc(pretty(sched.date))}</div>
       <button id="next" aria-label="Next day">›</button>
     </div>`;
+  const fromMT = sched.source === 'mariana';
+  const synced = sched.syncedAt ? new Date(sched.syncedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+  const syncLine = `<div class="sync">${fromMT ? `From Mariana Tek${synced ? ' · ' + esc(synced) : ''}`
+      : sched.syncError ? 'Mariana Tek unreachable, showing the sheet\'s grid' : 'From the schedule sheet'}
+    <button id="sync-now" aria-label="Refresh from Mariana Tek">↻</button></div>`;
+  const myItems = (sched.mine && sched.mine.items) || [];
+  const itemFor = label => myItems.find(it => it.label === label);
 
   const events = (sched.events || []).map(e => `
     <div class="evt ${/meeting/i.test(e.kind) ? 'meeting' : ''}">
@@ -2001,20 +2120,19 @@ function renderSchedule() {
 
   const isToday = iso(sched.date) === TODAY;
   const body = sched.slots.length ? sched.slots.map(s => {
-    const mine = me.name && s.coach === me.name;
+    const mine = s.mine != null ? s.mine : (me.name && s.coach === me.name);
     const req = s.request;
     const acts = [];
     // Your own shift: hand it off. Someone else's open shift: take it.
     if (mine && !req) acts.push(`<button data-act="cover" data-row="${s.row}">Need cover</button>`,
                                 `<button data-act="trade" data-row="${s.row}">Ask a trade</button>`);
     if (req && req.from !== me.name) acts.push(`<button class="take" data-act="take" data-req="${req.row}">Take it</button>`);
-    // Your class, today: one tap clocks you in for it (Coaching).
-    const assisting = me.name && String(s.assisting || '').split(/\s*,\s*/).includes(me.name);
+    // Your class: Clock in live today, or confirm it after with your own times.
     const label = `${s.time} ${s.klass || 'Class'}`.trim();
-    const onIt = clock.data && clock.data.on && clock.data.on.note === label;
-    if ((mine || assisting) && isToday && !s.cancelled && !s.closed && clock.data && clock.data.empKnown && !onIt)
-      acts.unshift(`<button class="clockin" data-clock="in" data-cat="coaching" data-note="${esc(label)}">Clock in</button>`);
-    if (me.canSchedule) acts.push(
+    const it = itemFor(label);
+    const logged = it && it.logged;
+    if (it && !s.cancelled && !s.closed) acts.unshift(...timeActs(it));
+    if (me.canSchedule && s.source !== 'mariana') acts.push(
       `<button data-act="assign" data-row="${s.row}">Assign</button>`,
       `<button data-act="edit" data-row="${s.row}">Edit</button>`,
       `<button data-act="del" data-row="${s.row}">Delete</button>`);
@@ -2022,21 +2140,35 @@ function renderSchedule() {
     return `<div class="slot ${req ? 'open' : ''} ${s.closed ? 'closed' : ''}"
         data-time="${esc(s.time)}" data-class="${esc(s.klass)}" data-day="${esc(s.day)}" data-coach="${esc(s.coach)}">
       <div class="top"><span class="when">${esc(s.time)}</span><span class="cls">${esc(s.klass || '')}</span></div>
-      <div class="who ${s.coach ? '' : 'none'}">${esc(s.coach || 'Unassigned')}${s.covered ? ' · covering' : ''}</div>
+      <div class="who ${s.coach ? '' : 'none'}">${esc(s.coach || 'Unassigned')}${s.covered ? ' · covering' : ''}${s.endTime ? `<span class="until"> · until ${esc(s.endTime)}</span>` : ''}</div>
+      ${s.popUp && s.source === 'mariana' ? '<span class="badge-pop">Pop-up</span>' : ''}
+      ${s.cancelled && s.source === 'mariana' ? `<div class="ask">${esc(s.cancelNote)}</div>` : ''}
+      ${s.agreed ? `<div class="ask">Trade agreed: <strong>${esc(s.agreed.from)}</strong> → <strong>${esc(s.agreed.to)}</strong>. Not in Mariana Tek yet, so payroll and members still see ${esc(s.coach || 'the old coach')}.</div>` : ''}
+      ${logged ? `<div class="logged">On your timesheet · ${esc(logged.in)}–${esc(logged.out || 'now')}</div>` : ''}
       ${s.closed ? `<div class="ask">${esc(s.closed)}</div>` : ''}
       ${req ? `<div class="ask"><strong>${esc(req.from)}</strong> needs ${req.type.toLowerCase() === 'trade' ? `a trade${req.to ? ' with ' + esc(req.to) : ''}` : 'cover'}${req.note ? ' — ' + esc(req.note) : ''}</div>` : ''}
       ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}
     </div>`;
   }).join('') : '<p class="empty">No classes scheduled this day.</p>';
 
-  const add = me.canSchedule
+  // Classes and instructors live in Mariana Tek now; the sheet grid is only the fallback.
+  const add = me.canSchedule && !fromMT
     ? `<button id="addslot" style="width:100%;margin-top:6px;padding:12px;border-radius:10px;border:1px dashed var(--line);background:transparent;color:var(--chalk);font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">+ Add class slot</button>`
     : '';
 
   const addEvt = me.canSchedule
     ? `<button id="addevent" style="width:100%;margin-top:6px;padding:12px;border-radius:10px;border:1px dashed var(--line);background:transparent;color:var(--chalk);font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">+ Add event or closure</button>`
     : '';
-  $('#pane-schedule').innerHTML = nav + (isToday ? clockHtml() : '') + events + body + add + addEvt;
+  // Your privates that day, so they can be confirmed like classes.
+  const privs = myItems.filter(it => it.category === 'private');
+  const privHtml = privs.length ? `<h2 class="sec">Your privates</h2>` + privs.map(it => `
+    <div class="slot"><div class="top"><span class="when">${esc(it.time)}</span><span class="cls">Private lesson</span></div>
+      <div class="who">${esc(it.label.replace(/^.*?Private: /, ''))}${it.endTime ? `<span class="until"> · until ${esc(it.endTime)}</span>` : ''}</div>
+      ${it.logged ? `<div class="logged">On your timesheet · ${esc(it.logged.in)}–${esc(it.logged.out || 'now')}</div>` : ''}
+      ${timeActs(it).length ? `<div class="acts">${timeActs(it).join('')}</div>` : ''}</div>`).join('') : '';
+  const mtNote = me.canSchedule && fromMT ? '<p class="hint">Classes and instructors come from Mariana Tek. Swap or add classes there and the app follows within 10 minutes (↻ for right away).</p>' : '';
+  $('#pane-schedule').innerHTML = nav + syncLine + (isToday ? clockHtml() : '') + events + body + privHtml + add + addEvt + mtNote;
+  $('#sync-now').onclick = () => loadSchedule({ quiet: true, fresh: true });
   if ($('#addevent')) $('#addevent').onclick = addEvent;
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 1); loadSchedule(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 1); loadSchedule(); };
