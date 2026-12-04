@@ -1714,7 +1714,7 @@ const clamp = m => Math.max(0, Math.min(1439, m));
 
 /** What a coach taught (or will) on `date`: their classes and privates,
  *  each with suggested in/out times and whether it's already on the clock. */
-async function myDay(me, date = gymToday(), { withShifts = true } = {}) {
+async function myDay(me, date = gymToday(), { withShifts = true, shifts: given = null } = {}) {
   const live = await liveDays(date, date);
   const classes = markMine(live.days[date] || [], me)
     .filter(x => x.mine && !x.cancelled && !x.closed)
@@ -1738,7 +1738,7 @@ async function myDay(me, date = gymToday(), { withShifts = true } = {}) {
   }));
   if (withShifts && mariana.enabled()) {
     try {
-      const shifts = await mariana.shiftsOn(me, sameCoach, date) || [];
+      const shifts = given || await mariana.shiftsOn(me, sameCoach, date) || [];
       for (const it of items) {
         // Any shift overlapping the class counts: a live clock-in covers it too.
         const hit = shifts.find(sh => sh.start < it.endMins && sh.end > it.startMins);
@@ -1801,47 +1801,99 @@ app.get('/api/clock/day', async (req, res) => {
   try {
     const me = await clockMe(req, res); if (!me) return;
     const date = ISO.test(req.query.date || '') ? req.query.date : gymToday();
-    res.json({ date, items: await myDay(me, date) });
+    const shifts = await mariana.shiftsOn(me, sameCoach, date).catch(() => null) || [];
+    res.json({ date, items: await myDay(me, date, { shifts }), shifts,
+               earliestDate: addDays(gymToday(), -LOG_DAYS_BACK) });
   } catch (e) {
     console.error('clock day:', e.message);
     res.status(424).json({ error: e.message });
   }
 });
 
+/** How far back a coach may fill in missed time. Past this, Kendall adds it. */
+const LOG_DAYS_BACK = Number(process.env.LOG_MAX_DAYS_BACK || 31);
+const FREE_MAX_MINUTES = Number(process.env.LOG_MAX_FREE_MINUTES || 12 * 60);
+const gymNowMins = () => mins(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' })
+  .format(new Date()).replace(/[  ]/g, ' '));
+const CATS = ['coaching', 'private', 'admin'];
+
 /**
- * "I taught it": record a class or private with the coach's own in/out
- * times. Only for an item on their own day, within MAX_EARLY/MAX_LATE of it,
- * already started, not overlapping time already on their sheet.
+ * Your classes and privates over the last `days` days (default 14) that
+ * aren't on your timesheet yet: the catch-up list. One schedule read and one
+ * shift read for the whole span.
+ */
+app.get('/api/clock/missed', async (req, res) => {
+  try {
+    const me = await clockMe(req, res); if (!me) return;
+    const today = gymToday();
+    const days = Math.max(1, Math.min(LOG_DAYS_BACK, Number(req.query.days) || 14));
+    const from = addDays(today, -days);
+    await liveDays(from, today);                    // one range read, then every day below is cached
+    const shifts = await mariana.shiftsSince(me, sameCoach, from);
+    if (shifts == null) return res.json({ from, items: [], empKnown: false });
+    const nowM = gymNowMins();
+    const items = [];
+    for (let d = from; d <= today; d = addDays(d, 1)) {
+      const list = await myDay(me, d, { shifts: shifts.filter(x => x.date === d) });
+      items.push(...list.filter(it => !it.logged && (d < today || it.startMins <= nowM)));
+    }
+    res.json({ from, days, items });
+  } catch (e) {
+    console.error('clock missed:', e.message);
+    res.status(424).json({ error: e.message });
+  }
+});
+
+/**
+ * Record time with the coach's own in/out, any day in the last LOG_DAYS_BACK.
+ *  - With a `key`: one of their classes/privates that day. Type of work
+ *    defaults to the item's but can be changed; times stay within
+ *    MAX_EARLY/MAX_LATE of it.
+ *  - Without: other time (admin, an extra private). Needs a note saying what
+ *    it was, and runs at most FREE_MAX_MINUTES.
+ * Never in the future, never overlapping time already on their sheet.
  */
 app.post('/api/clock/log', async (req, res) => {
   try {
     const me = await clockMe(req, res); if (!me) return;
     const { key, start, end } = req.body;
     const date = String(req.body.date || '');
+    const today = gymToday();
     if (!ISO.test(date)) return res.status(400).json({ error: 'Pick a date.' });
-    if (date > gymToday()) return res.status(400).json({ error: 'That hasn\'t happened yet.' });
+    if (date > today) return res.status(400).json({ error: 'That hasn\'t happened yet.' });
+    if (date < addDays(today, -LOG_DAYS_BACK)) return res.status(400).json({ error: `The app can fill in the last ${LOG_DAYS_BACK} days. For older time, ask Kendall to add it in Mariana Tek.` });
     const tm = v => { const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
     const a = tm(start), b = tm(end);
     if (a == null || b == null) return res.status(400).json({ error: 'Set both times.' });
     if (b <= a) return res.status(400).json({ error: 'Clock-out has to be after clock-in.' });
+    const userNote = String(req.body.note || '').trim().slice(0, 140);
+    let category = CATS.includes(req.body.category) ? req.body.category : null;
+    const nowM = gymNowMins();
+    if (date === today && b > nowM + 5) return res.status(400).json({ error: 'Clock-out is later than now. Set it to when you left, or clock in live instead.' });
 
-    const items = await myDay(me, date);
-    const it = items.find(x => x.key === key);
-    if (!it) return res.status(403).json({ error: 'That class isn\'t one of yours on that day in Mariana Tek. Refresh and try again.' });
-    if (it.logged) return res.status(409).json({ error: `Already on your timesheet: ${it.logged.in}–${it.logged.out || 'now'}.` });
-    if (a < it.startMins - MAX_EARLY || b > it.endMins + MAX_LATE)
-      return res.status(400).json({ error: `Logged time can run ${MAX_EARLY} minutes before and ${MAX_LATE} after the ${it.category === 'private' ? 'lesson' : 'class'}. Anything more, ask Kendall to add it.` });
-    const nowM = mins(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }).format(new Date()).replace(/[  ]/g, ' '));
-    if (date === gymToday() && it.startMins > nowM) return res.status(400).json({ error: 'That one hasn\'t started yet. Confirm it once it\'s done.' });
-    if (date === gymToday() && b > nowM + 5) return res.status(400).json({ error: 'Clock-out is later than now. Set it to when you left, or use Clock in instead.' });
+    let label = '';
+    if (key) {
+      const it = (await myDay(me, date)).find(x => x.key === key);
+      if (!it) return res.status(403).json({ error: 'That class isn\'t one of yours on that day in Mariana Tek. Refresh and try again.' });
+      if (it.logged) return res.status(409).json({ error: `Already on your timesheet: ${it.logged.in}–${it.logged.out || 'now'}.` });
+      if (a < it.startMins - MAX_EARLY || b > it.endMins + MAX_LATE)
+        return res.status(400).json({ error: `Time on a ${it.category === 'private' ? 'lesson' : 'class'} can start ${MAX_EARLY} minutes before it and end ${MAX_LATE} after. For time outside that, use "Log other time" up top.` });
+      if (date === today && it.startMins > nowM) return res.status(400).json({ error: 'That one hasn\'t started yet. Clock in live, or log it once it\'s done.' });
+      category = category || it.category;
+      label = it.label;
+    } else {
+      if (!category) return res.status(400).json({ error: 'Pick the type of work.' });
+      if (userNote.length < 3) return res.status(400).json({ error: 'Add a note saying what the time was for.' });
+      if (b - a > FREE_MAX_MINUTES) return res.status(400).json({ error: `That's over ${FREE_MAX_MINUTES / 60} hours. Split it, or ask Kendall.` });
+    }
 
     const shifts = await mariana.shiftsOn(me, sameCoach, date) || [];
     const clash = shifts.find(sh => sh.start < b && sh.end > a);
     if (clash) return res.status(409).json({ error: `That overlaps time already on your sheet (${clash.in}–${clash.out || 'now'}). Adjust the times.` });
 
-    const r = await mariana.logShift(me, sameCoach, { category: it.category, date, start: hhmm(a), end: hhmm(b),
-      note: `${it.label} · logged in app` });
-    console.log(`logged ${me.name} ${date} ${hhmm(a)}-${hhmm(b)} ${it.label}${r.patched ? ' (patched)' : ''}`);
+    const note = [label, userNote].filter(Boolean).join(' · ') + ' · logged in app';
+    const r = await mariana.logShift(me, sameCoach, { category, date, start: hhmm(a), end: hhmm(b), note });
+    console.log(`logged ${me.name} ${date} ${hhmm(a)}-${hhmm(b)} ${category} ${note}${r.patched ? ' (patched)' : ''}`);
     res.json(r);
   } catch (e) {
     console.error('clock log:', e.message);

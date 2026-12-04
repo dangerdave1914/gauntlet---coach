@@ -1370,13 +1370,71 @@ function tcError(e, verb) {
     || e.body.detail || e.body.error) || '';
   if (e.status === 403) return new Error(`Mariana Tek refused to clock you ${verb}: the API key needs the "manage shifts" (or "clock in/out") permission. Ask integrations@marianatek.com to add it.`);
   if (e.status === 404 || e.status === 405) return new Error(`Mariana Tek has no clock-${verb} endpoint where the app looked (${TC_PATH}/clock_${verb}). Use the Biz app for now.`);
+  if (e.status >= 500) return new Error(`Mariana Tek's server had an error (${e.status}) and nothing was saved. It isn't anything you did. Use the Biz app for this one for now.`);
   return new Error(`Mariana Tek ${e.status || ''} on clock-${verb}${msg ? ': ' + (typeof msg === 'string' ? msg : JSON.stringify(msg)) : ''}`.replace(/\s+/g, ' '));
 }
 
+/**
+ * Mariana Tek doesn't publish the body format for time clock writes, and a
+ * format it doesn't expect can come back as a 500 rather than a clear 400.
+ * So a write tries a few standard JSON:API shapes in turn, and remembers
+ * whichever one Mariana Tek accepts. Before each retry after a 5xx it reads
+ * the timesheet back (`landed`), because a server error can still have
+ * saved the shift, and sending it again would put it on twice.
+ */
+const ID_KEYS = { employee: 'employees', location: 'locations', shift_type: 'shift_types' };
+function bodyShapes(attrs) {
+  const withNote = 'note' in attrs;
+  const strIds = { ...attrs }, rest = { ...attrs }, rel = {};
+  for (const k of Object.keys(ID_KEYS)) if (k in attrs) {
+    strIds[k] = String(attrs[k]);
+    rel[k] = { data: { type: ID_KEYS[k], id: String(attrs[k]) } }; delete rest[k];
+  }
+  const noNote = o => { const c = { ...o }; delete c.note; return c; };
+  const wrap = (attributes, relationships) => ({ data: { type: 'time_clock_shifts', attributes, ...(relationships ? { relationships } : {}) } });
+  return [
+    { label: 'attributes', body: wrap(attrs) },
+    withNote && { label: 'attributes-no-note', body: wrap(noNote(attrs)) },
+    { label: 'string-ids', body: wrap(strIds) },
+    { label: 'relationships', body: wrap(rest, rel) },
+    withNote && { label: 'relationships-no-note', body: wrap(noNote(rest), rel) },
+  ].filter(Boolean);
+}
+const goodShape = {};          // write kind -> label that worked
+const tcLog = [];              // recent refusals, for /api/clock/probe (validation text, no member data)
+async function tcWrite(kind, path, attrs, landed) {
+  const list = bodyShapes(attrs);
+  if (goodShape[kind]) list.sort((a, b) => (b.label === goodShape[kind]) - (a.label === goodShape[kind]));
+  let lastErr;
+  for (const sh of list) {
+    try {
+      const r = await appt(path, {}, { method: 'POST', body: sh.body });
+      if (goodShape[kind] !== sh.label) console.log(`time clock ${kind}: Mariana Tek accepted the "${sh.label}" shape`);
+      goodShape[kind] = sh.label;
+      return { r, noteDropped: /no-note/.test(sh.label) };
+    } catch (e) {
+      lastErr = e;
+      const said = e.body ? JSON.stringify(e.body).slice(0, 400) : e.message.slice(0, 200);
+      console.log(`time clock ${kind} (${sh.label}) -> ${e.status || ''} ${said}`);
+      tcLog.unshift({ at: new Date().toISOString(), kind, shape: sh.label, status: e.status || null, said });
+      tcLog.length = Math.min(tcLog.length, 12);
+      if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) throw e;
+      if (!(e.status >= 500 || e.status === 400 || e.status === 422)) throw e;   // permissions, not the format
+      if (e.status >= 500 && landed) {
+        try { if (await landed()) { console.log(`time clock ${kind}: saved despite the ${e.status}`); return { r: null, landed: true }; } } catch {}
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function punch(verb, attributes) {
+  const emp = String(attributes.employee);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  const openNow = async () => (await shiftsFor(emp, addDaysIso(today, -1))).some(s => !s.end);
   try {
-    return await appt(`${TC_PATH}/clock_${verb}`, {}, { method: 'POST',
-      body: { data: { type: 'time_clock_shifts', attributes } } });
+    return (await tcWrite(`clock_${verb}`, `${TC_PATH}/clock_${verb}`, attributes,
+      async () => verb === 'in' ? openNow() : !(await openNow()))).r;
   } catch (e) {
     if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) {
       throw new Error(`Mariana Tek didn't answer within 20 seconds. Pull down to refresh before trying again: the clock-${verb} may have gone through.`);
@@ -1432,16 +1490,23 @@ async function clockOut(staff, same) {
 
 /** This employee's shifts that touch `date`, as gym-local minute ranges. */
 async function shiftsOn(staff, same, date) {
+  const all = await shiftsSince(staff, same, date);
+  return all == null ? null : all.filter(s => s.date === date);
+}
+
+/** Every shift of this employee from `from` (gym date) on, one read, as
+ *  gym-local minute ranges per date. For catching up on past weeks. */
+async function shiftsSince(staff, same, from) {
   const empId = await employeeIdFor(staff, same);
   if (!empId) return null;
   const { map } = await typeMap();
-  const list = await shiftsFor(empId, addDaysIso(date, -1));
+  const list = await shiftsFor(empId, addDaysIso(from, -1));
   const nowIso = new Date().toISOString();
-  return list.filter(s => s.date === date).map(s => {
+  return list.filter(s => s.date && s.date >= from).map(s => {
     const a = gymClock(s.start), b = gymClock(s.end || nowIso);
-    return { start: a.mins, end: b.date === date ? b.mins : 1440, open: !s.end,
+    return { date: s.date, start: a.mins, end: b.date === s.date ? b.mins : 1440, open: !s.end,
              in: a.time, out: s.end ? b.time : null, category: catOfType(map, s.type), note: s.note };
-  });
+  }).sort((x, y) => x.date.localeCompare(y.date) || x.start - y.start);
 }
 
 /**
@@ -1485,7 +1550,13 @@ async function logShift(staff, same, { category, date, start, end, note }) {
   if (n) attrs.note = n;
 
   let made;
-  try { made = await appt(TC_PATH, {}, { method: 'POST', body: { data: { type: 'time_clock_shifts', attributes: attrs } } }); }
+  const near0 = (a, b) => a && Math.abs(Date.parse(a) - Date.parse(b)) < 2 * 60 * 1000;
+  try {
+    const w = await tcWrite('create', TC_PATH, attrs,
+      async () => (await shiftsFor(empId, addDaysIso(date, -1))).some(x => near0(x.start, startZ)));
+    if (w.landed) return { ok: true, id: null, type: type.name };
+    made = w.r;
+  }
   catch (e) {
     if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) throw new Error('Mariana Tek didn\'t answer within 20 seconds. Check your week\'s hours before trying again: it may have saved.');
     if (e.status === 403) throw new Error('Mariana Tek refused: the API key needs the "manage shifts" permission to add shifts with set times. Ask integrations@marianatek.com.');
@@ -1521,9 +1592,25 @@ async function probeClock(staff, same) {
     out.shifts = { count: (r.data || []).length, meta: r.meta ? Object.keys(r.meta) : null,
       sample: s ? { attributes: Object.keys(s.attributes || {}).sort(), relationships: Object.keys(s.relationships || {}).sort() } : null };
   } catch (e) { out.shifts = { error: e.message }; }
+  // What Mariana Tek says it accepts: DRF answers OPTIONS with each write's
+  // fields (name, type, required). Field definitions only, no records.
+  const fieldsOf = async path => {
+    try {
+      const res = await fetch(BASE + path, { method: 'OPTIONS', headers: { Authorization: `Bearer ${KEY}`, Accept: 'application/vnd.api+json' },
+        signal: AbortSignal.timeout(15000) });
+      const text = await res.text(); let j = null; try { j = JSON.parse(text); } catch {}
+      const post = j && j.actions && (j.actions.POST || j.actions.PUT);
+      if (!post) return { status: res.status, keys: j ? Object.keys(j) : null, text: j ? undefined : text.slice(0, 160) };
+      return { status: res.status, fields: Object.fromEntries(Object.entries(post).map(([k, v]) =>
+        [k, [v.type, v.required ? 'required' : '', v.read_only ? 'read-only' : ''].filter(Boolean).join(' ')])) };
+    } catch (e) { return { error: e.message }; }
+  };
+  out.accepts = { create: await fieldsOf(TC_PATH), clockIn: await fieldsOf(`${TC_PATH}/clock_in`) };
+  out.workingShapes = { ...goodShape };
+  out.recentRefusals = tcLog;
   return out;
 }
 
 const uidForToken = cid => tokens.get(String(cid || '')) || null;
 module.exports = { enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
-  clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, logShift, clockLabel };
+  clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };

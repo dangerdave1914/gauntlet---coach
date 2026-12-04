@@ -355,6 +355,21 @@ input[type=text],input[type=date]{
 .lg-quick button{flex:1;border:1px solid var(--line);background:transparent;color:var(--white);border-radius:8px;padding:8px 0;
   font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.05em;cursor:pointer}
 .clock .item button{padding:7px 10px}
+.datenav .jump{position:relative;cursor:pointer}
+.datenav .jump input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.datenav .jump small{font:500 calc(12px * var(--fs)) system-ui,sans-serif;text-transform:none;letter-spacing:0;color:var(--blue);position:relative;z-index:1}
+.missed{display:block;width:100%;text-align:left;margin:0 0 12px;padding:11px 12px;border-radius:10px;border:1px solid var(--warn);
+  background:rgba(242,180,65,.1);color:var(--white);font-size:calc(13px * var(--fs));cursor:pointer}
+.missed b{color:var(--warn)}
+.lg-lab{font-size:calc(12px * var(--fs));color:var(--chalk);text-transform:uppercase;letter-spacing:.08em;margin:4px 0 6px}
+.lg-cat{margin-bottom:10px}
+.lg-live{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;border:1px solid var(--blue);border-radius:10px;margin-bottom:10px;font-size:calc(13px * var(--fs))}
+.lg-live .go,.ms-item .go{border:0;background:var(--blue);color:#fff;border-radius:8px;padding:8px 12px;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em;cursor:pointer}
+.lg-btn{width:100%;margin-top:8px;padding:12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--white);cursor:pointer;font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em}
+.lg-link{background:none;border:0;color:var(--blue);margin-top:10px;cursor:pointer;font-size:calc(13px * var(--fs))}
+.ms-day{font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--chalk);margin:14px 0 4px}
+.ms-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:calc(14px * var(--fs))}
+.ms-item .tag{display:block;font:600 calc(10px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk)}
 /* ---- time clock ---- */
 .clock{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;margin-bottom:14px}
 .clock.on{border-color:var(--blue);box-shadow:inset 3px 0 0 var(--blue)}
@@ -1861,7 +1876,7 @@ function clockHtml() {
     const current = on && on.category === it.category && on.note === it.label;
     const acts = current ? '<span class="tag" style="color:var(--blue)">clocked in</span>'
       : it.logged ? `<span class="tag" style="color:var(--blue)">✓ ${esc(it.logged.in)}–${esc(it.logged.out || 'now')}</span>`
-      : timeActs(it).join('').replace(/class="clockin"/g, `class="go" ${dis}`).replace(/data-log=/g, `${dis} data-log=`);
+      : timeActs(it).join('').replace(/class="clockin"/g, `class="go" ${dis}`);
     return `<div class="item"><div><span class="tag">${esc(CAT_LABEL[it.category])}</span>${esc(it.label)}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${acts}</div></div>`;
   }).join('');
@@ -1876,6 +1891,7 @@ function clockHtml() {
       ${adminOn ? '' : `<button ${dis} data-clock="in" data-cat="admin" data-note="">Clock in · Admin</button>`}
       ${on ? '' : `<button ${dis} data-clock="pick">Other…</button>`}
       ${on ? `<button class="stop" ${dis} data-clock="out">Clock out</button>` : ''}
+      <button ${dis} data-free="1">+ Log other time</button>
     </div>
     ${missing.length ? `<p class="empty" style="margin:8px 0 0;color:var(--warn);font-style:normal">Mariana Tek has no shift type for ${esc(missing.join(', '))}. Add it in Mariana Tek Admin → Time Clock → Edit Shift Types.</p>` : ''}
     ${totals}</div>`;
@@ -1932,62 +1948,88 @@ $('#pane-schedule').addEventListener('click', e => {
 setInterval(() => { if (clock.data && clock.data.on) paintClock(); }, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && clock.data) loadClock(); });
 
-/** Buttons for one of your classes/privates: live clock-in today, or log it
- *  once it's started (any past day), unless it's already on your timesheet. */
+/** One button on each of your classes/privates that isn't on your timesheet
+ *  yet, on any day up to today. It opens the clock-in panel. */
 function timeActs(it) {
-  if (!it || it.logged || (clock.data && clock.data.empKnown === false)) return [];
-  const out = [];
-  const nowM = new Date().getHours() * 60 + new Date().getMinutes();
-  const isToday = it.date === TODAY;
-  const started = !isToday || nowM >= it.startMins;
-  const onIt = clock.data && clock.data.on && clock.data.on.note === it.label;
-  // Live clock-in from an hour before until half an hour after.
-  if (isToday && !onIt && nowM >= it.startMins - 60 && nowM < it.endMins + 30)
-    out.push(`<button class="clockin" data-clock="in" data-cat="${it.category}" data-note="${esc(it.label)}">Clock in</button>`);
-  if (started && !onIt) out.push(`<button data-log="${esc(it.key)}">${isToday ? 'Done · log hours' : 'Log hours'}</button>`);
-  return out;
+  if (!it || it.logged || it.date > TODAY || (clock.data && clock.data.empKnown === false)) return [];
+  if (sched.mine && sched.mine.earliestDate && it.date < sched.mine.earliestDate) return [];
+  const onIt = clock.data && clock.data.on && clock.data.on.note === it.label && it.date === TODAY;
+  if (onIt) return [];
+  return [`<button class="clockin" data-log="${esc(it.key)}">Clock in</button>`];
 }
+const nowMins = () => new Date().getHours() * 60 + new Date().getMinutes();
+const toM = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+const toHHMM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const fmt12 = t => { const [h, m] = t.split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
-/* "I taught it": date and class are set, times start 30 min before and 15
- * after; nudge them and save. */
-function logDialog(it) {
-  const fmt = t => { const [h, m] = t.split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-  const toM = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
-  const rate = it.category === 'private' ? 'Private Lesson' : 'Coaching';
-  const len = () => { const d = toM($('#lg-out').value) - toM($('#lg-in').value);
-    return d > 0 ? `${Math.floor(d / 60)}h ${String(d % 60).padStart(2, '0')}m` : '—'; };
+/**
+ * The clock-in panel. With an item (one of your classes or privates): date,
+ * class and your name are set, times start 30 before / 15 after, type of work
+ * defaults to the class's. Without one ("Log other time"): pick the type,
+ * set the times, say what it was. Today, before a class ends, it also offers
+ * a live clock-in.
+ */
+function logDialog(it, date, back) {
+  const free = !it;
+  date = it ? it.date : date;
+  let cat = it ? it.category : 'admin';
+  const isToday = date === TODAY;
+  const notYet = it && isToday && nowMins() < it.startMins;
+  const live = it && isToday && nowMins() < it.endMins + 30;
+  const startIn = it ? it.suggestIn : toHHMM(Math.max(0, Math.min(nowMins() - 60, 23 * 60)) - (isToday ? 0 : 0));
+  const defIn = free && !isToday ? '09:00' : startIn;
+  const defOut = it ? it.suggestOut : (free && !isToday ? '10:00' : toHHMM(nowMins()));
+  const seg = k => `<button data-cat="${k}" aria-pressed="${cat === k}">${CAT_LABEL[k]}</button>`;
   $('#dlg').showModal();
   $('#sheet').innerHTML = `
-    <h2>Log hours</h2>
-    <p class="sub">${esc(pretty(new Date(it.date + 'T12:00:00')))}<br>${esc(it.label)}${it.endTime ? ' · until ' + esc(it.endTime) : ''}</p>
-    <div class="lg-row"><label>In<input type="time" id="lg-in" value="${it.suggestIn}" min="${it.earliest}"></label>
-      <label>Out<input type="time" id="lg-out" value="${it.suggestOut}" max="${it.latest}"></label></div>
+    <h2>${free ? 'Log other time' : 'Clock in'}</h2>
+    <p class="sub">${esc(pretty(new Date(date + 'T12:00:00')))}${it ? `<br><b>${esc(it.label)}</b>${it.endTime ? ' · until ' + esc(it.endTime) : ''} · ${esc(me.name)}` : ` · ${esc(me.name)}`}</p>
+    <div class="lg-lab">Type of work</div>
+    <div class="viewtog lg-cat">${seg('coaching')}${seg('private')}${seg('admin')}</div>
+    ${live ? `<div class="lg-live"><span>${notYet ? `Starts at ${esc(it.time)}.` : 'Happening now.'}</span>
+       <button id="lg-now" class="go">Clock in live now</button></div>` : ''}
+    ${notYet ? `<p class="sub">Or come back once it's started to enter your times.</p>` : `
+    <div class="lg-row"><label>In<input type="time" id="lg-in" value="${defIn}"></label>
+      <label>Out<input type="time" id="lg-out" value="${defOut}"></label></div>
     <div class="lg-quick">
       <button data-q="in" data-d="-15">In −15</button><button data-q="in" data-d="15">In +15</button>
       <button data-q="out" data-d="-15">Out −15</button><button data-q="out" data-d="15">Out +15</button></div>
+    <input type="text" id="lg-note" maxlength="140" placeholder="${free ? 'what was it? (required) e.g. schedule + inventory' : 'note (optional) e.g. stayed to clean mats'}" style="margin-top:10px">
     <p class="sub" id="lg-len" style="margin-top:8px"></p>
-    <button class="primary" id="lg-go" style="width:100%;padding:13px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;margin-top:6px;cursor:pointer">Confirm · add to timesheet</button>
+    <button class="primary" id="lg-go" style="width:100%;padding:13px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;margin-top:4px;cursor:pointer">Confirm · add to timesheet</button>`}
+    ${back ? '<button id="lg-back" class="lg-link">← Back to missed list</button>' : ''}
     <div class="err" id="err"></div>`;
-  const upd = () => { $('#lg-len').textContent = `${len()} · ${rate} rate`; };
+  const len = () => { const d = toM($('#lg-out').value) - toM($('#lg-in').value);
+    return d > 0 ? `${Math.floor(d / 60)}h ${String(d % 60).padStart(2, '0')}m` : '—'; };
+  const upd = () => { if ($('#lg-len')) $('#lg-len').textContent = `${len()} · ${CAT_LABEL[cat]} rate`; };
   upd();
+  $('#sheet').querySelectorAll('.lg-cat button').forEach(b => b.onclick = () => {
+    cat = b.dataset.cat;
+    $('#sheet').querySelectorAll('.lg-cat button').forEach(x => x.setAttribute('aria-pressed', x === b)); upd();
+  });
+  if ($('#lg-back')) $('#lg-back').onclick = () => missedDialog();
+  if ($('#lg-now')) $('#lg-now').onclick = () => { $('#dlg').close(); clockIn(cat, it.label); };
+  if (notYet) return;
   $('#lg-in').oninput = upd; $('#lg-out').oninput = upd;
   $('#sheet').querySelectorAll('.lg-quick button').forEach(b => b.onclick = () => {
     const el = $(b.dataset.q === 'in' ? '#lg-in' : '#lg-out');
-    const t = Math.max(0, Math.min(1439, toM(el.value) + Number(b.dataset.d)));
-    el.value = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; upd();
+    el.value = toHHMM(Math.max(0, Math.min(1439, toM(el.value) + Number(b.dataset.d)))); upd();
   });
   $('#lg-go').onclick = async () => {
-    const start = $('#lg-in').value, end = $('#lg-out').value;
+    const start = $('#lg-in').value, end = $('#lg-out').value, note = $('#lg-note').value.trim();
     $('#lg-go').disabled = true; $('#lg-go').textContent = 'Saving…'; $('#err').textContent = '';
     try {
       const r = await fetch('/api/clock/log', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: me.email, key: it.key, date: it.date, start, end }) });
+        body: JSON.stringify({ email: me.email, key: it ? it.key : null, date, start, end, category: cat, note }) });
       const d = await r.json();
       if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
-      $('#sheet').innerHTML = `<h2>Logged</h2><p class="sub">${esc(fmt(start))}–${esc(fmt(end))} · ${esc(it.label)} · ${rate}</p>
-        <button id="lg-ok" style="width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--white);cursor:pointer">Done</button>`;
+      $('#sheet').innerHTML = `<h2>On your timesheet</h2>
+        <p class="sub">${esc(pretty(new Date(date + 'T12:00:00')))}<br>${esc(fmt12(start))}–${esc(fmt12(end))} · ${esc(CAT_LABEL[cat])}${it ? ' · ' + esc(it.label) : note ? ' · ' + esc(note) : ''}</p>
+        ${back ? '<button id="lg-more" class="lg-btn">Next missed class →</button>' : ''}
+        <button id="lg-ok" class="lg-btn">Done</button>`;
       $('#lg-ok').onclick = () => $('#dlg').close();
-      loadMyDay(iso(sched.date)); loadClock();
+      if ($('#lg-more')) $('#lg-more').onclick = () => missedDialog();
+      loadMyDay(iso(sched.date)); loadClock(); loadMissed();
     } catch (e) {
       $('#err').textContent = e.message;
       $('#lg-go').disabled = false; $('#lg-go').textContent = 'Confirm · add to timesheet';
@@ -1995,9 +2037,65 @@ function logDialog(it) {
   };
 }
 
+/* ---------- catch-up: classes and privates not on your timesheet ---------- */
+async function loadMissed() {
+  if (!me.email) return;
+  try {
+    const r = await fetch(`/api/clock/missed?days=14&email=${encodeURIComponent(me.email)}`);
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    clock.missed = d;
+  } catch { clock.missed = null; }
+  if (sched.view === 'day' && !$('#dlg').open) renderSchedule();
+}
+
+async function missedDialog() {
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = '<h2>Not on your timesheet</h2><p class="sub">Checking the last two weeks…</p>';
+  await loadMissed();
+  const m = clock.missed;
+  if (!$('#dlg').open) return;
+  if (!m) { $('#sheet').innerHTML = '<h2>Not on your timesheet</h2><p class="sub">Couldn\'t check right now. Try again in a minute.</p>'; return; }
+  const byDate = {};
+  for (const it of m.items) (byDate[it.date] = byDate[it.date] || []).push(it);
+  const html = Object.keys(byDate).sort().map(d => `<h3 class="ms-day">${esc(pretty(new Date(d + 'T12:00:00')))}</h3>` +
+    byDate[d].map(it => `<div class="ms-item"><div><span class="tag">${esc(CAT_LABEL[it.category])}</span>${esc(it.label)}</div>
+      <button class="go" data-mlog="${esc(it.key)}">Clock in</button></div>`).join('')).join('');
+  $('#sheet').innerHTML = `<h2>Not on your timesheet</h2>
+    <p class="sub">Your classes and privates from the last ${m.days} days with no time logged. Tap one to enter your hours.</p>
+    ${html || '<p class="sub" style="color:var(--blue)">All caught up.</p>'}
+    <button id="ms-close" class="lg-btn">Close</button>`;
+  $('#ms-close').onclick = () => $('#dlg').close();
+  $('#sheet').querySelectorAll('button[data-mlog]').forEach(b => b.onclick = () =>
+    logDialog(m.items.find(x => x.key === b.dataset.mlog), null, true));
+}
+
+/* Top of a past day: what's already on your timesheet, and room for time
+ * that wasn't a class (admin, an extra private). */
+function dayTimeHtml() {
+  if (!me.email || !sched.mine) return '';
+  const d = sched.mine;
+  if (d.earliestDate && d.date < d.earliestDate) return '';
+  const total = (d.shifts || []).reduce((n, x) => n + Math.max(0, x.end - x.start), 0);
+  const rows = (d.shifts || []).map(x => `<div class="item"><div><span class="tag">${esc(CAT_LABEL[x.category] || 'Untagged')}</span>
+      ${esc(x.in)}–${esc(x.out || 'now')}${x.note ? ` <span class="until">· ${esc(x.note.replace(/ · logged in app$/, ''))}</span>` : ''}</div></div>`).join('');
+  return `<div class="clock"><h2>Your time · ${esc(new Date(d.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))}</h2>
+    ${rows ? `<div class="items">${rows}</div><div class="totals"><b>${Math.floor(total / 60)}h ${String(total % 60).padStart(2, '0')}m</b> on your timesheet</div>`
+      : '<p class="empty" style="margin:0">Nothing on your timesheet this day.</p>'}
+    <div class="row"><button data-free="1">+ Log other time</button></div></div>`;
+}
+
+const missedBanner = () => {
+  const n = clock.missed && clock.missed.items ? clock.missed.items.length : 0;
+  return n ? `<button class="missed" data-missed="1"><b>${n}</b> class${n > 1 ? 'es' : ''} or private${n > 1 ? 's' : ''} from the last 2 weeks ${n > 1 ? 'aren\'t' : 'isn\'t'} on your timesheet · Review</button>` : '';
+};
+
 $('#pane-schedule').addEventListener('click', e => {
+  if (e.target.closest('button[data-missed]')) return missedDialog();
+  if (e.target.closest('button[data-free]')) return logDialog(null, iso(sched.date));
   const b = e.target.closest('button[data-log]'); if (!b) return;
-  const items = [...((sched.mine && sched.mine.items) || []), ...((clock.data && clock.data.day) || [])];
+  const items = [...((sched.mine && sched.mine.items) || []), ...((clock.data && clock.data.day) || []),
+                 ...((clock.missed && clock.missed.items) || [])];
   const it = items.find(x => x.key === b.dataset.log);
   if (it) logDialog(it);
 });
@@ -2099,7 +2197,8 @@ function minutes(t) {
 function renderSchedule() {
   const nav = viewToggle() + `<div class="datenav">
       <button id="prev" aria-label="Previous day">‹</button>
-      <div class="label">${esc(pretty(sched.date))}</div>
+      <label class="label jump">${esc(pretty(sched.date))}${iso(sched.date) !== TODAY ? ' <small>· today</small>' : ''}
+        <input type="date" id="jump" value="${iso(sched.date)}" aria-label="Pick a day"></label>
       <button id="next" aria-label="Next day">›</button>
     </div>`;
   const fromMT = sched.source === 'mariana';
@@ -2167,8 +2266,13 @@ function renderSchedule() {
       ${it.logged ? `<div class="logged">On your timesheet · ${esc(it.logged.in)}–${esc(it.logged.out || 'now')}</div>` : ''}
       ${timeActs(it).length ? `<div class="acts">${timeActs(it).join('')}</div>` : ''}</div>`).join('') : '';
   const mtNote = me.canSchedule && fromMT ? '<p class="hint">Classes and instructors come from Mariana Tek. Swap or add classes there and the app follows within 10 minutes (↻ for right away).</p>' : '';
-  $('#pane-schedule').innerHTML = nav + syncLine + (isToday ? clockHtml() : '') + events + body + privHtml + add + addEvt + mtNote;
+  const top = missedBanner() + (isToday ? clockHtml() : iso(sched.date) < TODAY ? dayTimeHtml() : '');
+  $('#pane-schedule').innerHTML = nav + syncLine + top + events + body + privHtml + add + addEvt + mtNote;
   $('#sync-now').onclick = () => loadSchedule({ quiet: true, fresh: true });
+  // Tap the date to jump to any day; "· today" is a shortcut back.
+  $('#jump').onchange = e => { const v = e.target.value; if (!v) return;
+    sched.date = new Date(v + 'T12:00:00'); sched.mine = null; loadSchedule(); };
+  const back = $('.jump small'); if (back) back.onclick = e => { e.preventDefault(); sched.date = new Date(); sched.mine = null; loadSchedule(); };
   if ($('#addevent')) $('#addevent').onclick = addEvent;
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 1); loadSchedule(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 1); loadSchedule(); };
@@ -2585,6 +2689,7 @@ if ('serviceWorker' in navigator) {
   loadSchedule();
   loadNotes();
   loadClock();
+  loadMissed();
 })();
 </script>
 </body>
