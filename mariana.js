@@ -909,6 +909,7 @@ async function privates({ fresh = false, today } = {}) {
   const nowDate = today, nowMins = (() => { const c = gymClock(now.toISOString()); return c.mins; })();
   const clients = new Map();
   const upcomingAll = [];
+  const todayAll = [];          // every private today, started or not: what a coach clocks in for
   for (const b of bookings) {
     if (cancelledBooking(b) || !b.customer_id) continue;
     const w = apptWhen(b);
@@ -920,6 +921,7 @@ async function privates({ fresh = false, today } = {}) {
     c.lessons.push({ date: w.date, time: w.time, mins: w.mins, coach: coaches.join(', ') || null, upcoming: future,
                      status: String(b.status || '') });
     clients.set(uid, c);
+    if (w.date === nowDate) todayAll.push({ time: w.time, mins: w.mins, client: c.name, coaches });
     if (future) upcomingAll.push({ date: w.date, time: w.time, mins: w.mins, client: c.name, coach: coaches.join(', ') || null,
                                    coaches, service: b._svc.service_name });
   }
@@ -959,6 +961,7 @@ async function privates({ fresh = false, today } = {}) {
   upcomingAll.sort((a, b) => a.date.localeCompare(b.date) || a.mins - b.mins);
   const value = {
     from, to, low: PRIVATE_LOW, expiryWarnDays: EXPIRY_WARN_DAYS, clients: out, upcoming: upcomingAll.slice(0, 60), packError,
+    today: todayAll.sort((a, b) => a.mins - b.mins), todayDate: nowDate,
     services: services.map(s => ({ id: s.id, name: s.service_name,
       minutes: Number(s.duration) > 300 ? Math.round(Number(s.duration) / 60) : Number(s.duration) || null,
       coachIds: (s.providers || []).map(p => String(p && typeof p === 'object' ? p.id : p)) })),
@@ -1133,5 +1136,251 @@ function coachIdFor(staffName, coaches, same) {
   return hit ? hit.pid : null;
 }
 
+/* ---------------------------------------------------------- time clock */
+
+/**
+ * Clocking in and out writes to Mariana Tek's own Time Clock, the one the
+ * Biz app and the Admin "Time Clock" page use, so the Employee Payroll report
+ * Kendall runs sees these shifts like any other.
+ *
+ * Endpoints, from the Admin API (JSON:API, like the rest):
+ *   POST /time_clock_shifts/clock_in   data.attributes: employee, location (+ shift_type, note)
+ *   POST /time_clock_shifts/clock_out  data.attributes: employee, location
+ *   GET  /time_clock_shifts            the employee's own shifts (all, with can_manage_shifts)
+ *   GET  /shift_types                  the pay categories (Admin → Time Clock → Edit Shift Types)
+ * The key needs "can_clock_in_out" for its own shifts, or "can_manage_shifts"
+ * to clock coaches in on their behalf, which is what this app does.
+ *
+ * Categories map to Mariana Tek shift types by name. Override with
+ * MT_SHIFT_TYPES="coaching:12,private:13,admin:14" if the names don't match.
+ */
+const TC_PATH = (process.env.MT_TIMECLOCK_PATH || '/time_clock_shifts').trim();
+const CATEGORIES = [
+  // "Private Coaching" is a private, not coaching: the specific words win.
+  { key: 'coaching', label: 'Coaching', match: n => /coach|instruct|class/i.test(n) && !/private|personal|admin/i.test(n) },
+  { key: 'private', label: 'Private Lesson', match: n => /private|personal|\bpt\b/i.test(n) },
+  { key: 'admin', label: 'Admin', match: n => /admin|office|desk|front/i.test(n) },
+];
+const TYPE_OVERRIDE = Object.fromEntries((process.env.MT_SHIFT_TYPES || '').split(',')
+  .map(x => x.split(':').map(s => s.trim())).filter(([k, v]) => k && v));
+
+let typeCache = null;
+async function shiftTypes() {
+  if (typeCache && Date.now() - typeCache.at < 30 * 60 * 1000) return typeCache.list;
+  const { data } = await getAll('/shift_types', { page_size: 100 });
+  const list = data.map(t => ({ id: String(t.id), name: String(first(t.attributes || {}, 'name', 'display_name') || '') }))
+    .filter(t => t.name);
+  typeCache = { at: Date.now(), list };
+  return list;
+}
+
+/** category key -> { id, name } of the matching Mariana Tek shift type, or null. */
+async function typeMap() {
+  let types = [];
+  try { types = await shiftTypes(); } catch (e) { console.error('shift types:', e.message); }
+  const out = {};
+  for (const c of CATEGORIES) {
+    const forced = TYPE_OVERRIDE[c.key];
+    const hit = forced ? types.find(t => t.id === String(forced)) || { id: String(forced), name: c.label }
+      : types.find(t => c.match(t.name));
+    out[c.key] = hit || null;
+  }
+  return { map: out, types };
+}
+
+/**
+ * Staff tab name -> Mariana Tek employee id. Explicit MT_EMPLOYEE_IDS
+ * ("david@x.com:123,kendall@y.com:456") wins; otherwise the coaches on the
+ * private-lesson service, then the employee list, matched by name.
+ */
+const EMP_OVERRIDE = Object.fromEntries((process.env.MT_EMPLOYEE_IDS || '').split(',')
+  .map(x => x.split(':').map(s => s.trim())).filter(([k, v]) => k && v).map(([k, v]) => [k.toLowerCase(), v]));
+const empIds = new Map();      // staff name -> employee id
+async function employeeIdFor(staff, same) {
+  if (EMP_OVERRIDE[staff.email]) return EMP_OVERRIDE[staff.email];
+  if (empIds.has(staff.name)) return empIds.get(staff.name);
+  let id = null;
+  try {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    id = coachIdFor(staff.name, await privateCoaches(today), same);
+  } catch {}
+  if (!id) {
+    try {
+      const { data } = await getAll('/employees', { page_size: 100 });
+      const hit = data.find(e => {
+        const a = e.attributes || {};
+        const n = first(a, 'full_name', 'display_name', 'name') ||
+          [first(a, 'first_name'), first(a, 'last_name')].filter(Boolean).join(' ');
+        return n && same(n, staff.name);
+      });
+      if (hit) id = String(hit.id);
+    } catch (e) { console.error('employees:', e.message); }
+  }
+  if (id) empIds.set(staff.name, id);
+  return id;
+}
+
+/** "2026-12-04T14:05:00Z" from whichever field Mariana Tek uses. */
+const shiftStart = a => first(a, 'start_datetime', 'clock_in_datetime', 'clock_in_time', 'start', 'started_at', 'clock_in');
+const shiftEnd = a => first(a, 'end_datetime', 'clock_out_datetime', 'clock_out_time', 'end', 'ended_at', 'clock_out');
+const shiftEmp = s => String(relId(s, 'employee') || (s.attributes || {}).employee || '');
+const shiftTypeId = s => {
+  const a = s.attributes || {};
+  const v = relId(s, 'shift_type') || a.shift_type;
+  return v == null ? null : String(typeof v === 'object' ? v.id : v);
+};
+
+// Last punch the app made per employee: a fallback if the list can't be read.
+const lastPunch = new Map();   // empId -> { category, since, note } | null
+
+/** This employee's shifts that started on or after `fromIso` (gym date). */
+async function shiftsFor(empId, fromIso) {
+  const { data } = await getAll(TC_PATH, {
+    employee: empId, location: LOCATION, page_size: 100, ordering: '-start_datetime',
+    min_start_date: fromIso,
+  });
+  return data
+    .filter(s => shiftEmp(s) === String(empId) || !shiftEmp(s))
+    .map(s => {
+      const a = s.attributes || {};
+      const start = shiftStart(a), end = shiftEnd(a);
+      return { id: String(s.id), start, end: end || null, type: shiftTypeId(s),
+               note: String(first(a, 'note', 'notes', 'shift_note') || ''),
+               date: start ? gymClock(start).date : null };
+    })
+    .filter(s => s.start);
+}
+
+const catOfType = (map, typeId) => {
+  for (const c of CATEGORIES) if (map[c.key] && map[c.key].id === String(typeId)) return c.key;
+  return null;
+};
+
+/**
+ * Where this coach stands: on the clock or not, and this week's hours by
+ * category, so they can see what Kendall will see before payroll.
+ */
+async function clockStatus(staff, same, weekStart) {
+  const empId = await employeeIdFor(staff, same);
+  const { map } = await typeMap();
+  const categories = CATEGORIES.map(c => ({ key: c.key, label: c.label, type: map[c.key] ? map[c.key].name : null }));
+  if (!empId) return { empKnown: false, categories, on: null, week: null };
+
+  let shifts = null, listError = null;
+  try { shifts = await shiftsFor(empId, addDaysIso(weekStart, -1)); } catch (e) { listError = e.message; }
+
+  let on = null;
+  if (shifts) {
+    const open = shifts.filter(s => !s.end).sort((a, b) => String(b.start).localeCompare(String(a.start)))[0];
+    if (open) {
+      const memo = lastPunch.get(empId);
+      on = { since: open.start, category: catOfType(map, open.type) || (memo && memo.category) || null, note: open.note || (memo && memo.note) || '' };
+    }
+  } else {
+    on = lastPunch.get(empId) || null;
+  }
+
+  let week = null;
+  if (shifts) {
+    const totals = Object.fromEntries(CATEGORIES.map(c => [c.key, 0]));
+    let other = 0;
+    const now = Date.now();
+    const list = [];
+    for (const s of shifts) {
+      if (!s.date || s.date < weekStart) continue;
+      const mins = Math.max(0, ((s.end ? Date.parse(s.end) : now) - Date.parse(s.start)) / 60000);
+      const cat = catOfType(map, s.type);
+      if (cat) totals[cat] += mins; else other += mins;
+      list.push({ date: s.date, in: gymClock(s.start).time, out: s.end ? gymClock(s.end).time : null,
+                  category: cat, hours: Math.round(mins / 6) / 10, note: s.note });
+    }
+    list.sort((a, b) => b.date.localeCompare(a.date) || 0);
+    week = { from: weekStart, totals: Object.fromEntries(Object.entries(totals).map(([k, m]) => [k, Math.round(m / 6) / 10])),
+             other: Math.round(other / 6) / 10, shifts: list.slice(0, 30) };
+  }
+  return { empKnown: true, categories, on, week, listError };
+}
+
+function tcError(e, verb) {
+  const msg = e.body && ((Array.isArray(e.body.errors) && e.body.errors.map(x => x.detail || x.title).filter(Boolean).join('; '))
+    || e.body.detail || e.body.error) || '';
+  if (e.status === 403) return new Error(`Mariana Tek refused to clock you ${verb}: the API key needs the "manage shifts" (or "clock in/out") permission. Ask integrations@marianatek.com to add it.`);
+  if (e.status === 404 || e.status === 405) return new Error(`Mariana Tek has no clock-${verb} endpoint where the app looked (${TC_PATH}/clock_${verb}). Use the Biz app for now.`);
+  return new Error(`Mariana Tek ${e.status || ''} on clock-${verb}${msg ? ': ' + (typeof msg === 'string' ? msg : JSON.stringify(msg)) : ''}`.replace(/\s+/g, ' '));
+}
+
+async function punch(verb, attributes) {
+  try {
+    return await appt(`${TC_PATH}/clock_${verb}`, {}, { method: 'POST',
+      body: { data: { type: 'time_clock_shifts', attributes } } });
+  } catch (e) {
+    if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) {
+      throw new Error(`Mariana Tek didn't answer within 20 seconds. Pull down to refresh before trying again: the clock-${verb} may have gone through.`);
+    }
+    throw tcError(e, verb);
+  }
+}
+
+/**
+ * Clock a coach in under a category. If they're already on the clock (say,
+ * Admin, and now a class is starting), the open shift is closed first, so
+ * each stretch of time carries the one pay category it was worked under.
+ */
+async function clockIn(staff, same, { category, note }) {
+  const cat = CATEGORIES.find(c => c.key === category);
+  if (!cat) throw new Error('Pick Coaching, Private Lesson or Admin.');
+  const empId = await employeeIdFor(staff, same);
+  if (!empId) throw new Error(`"${staff.name}" on the Staff tab doesn't match an employee in Mariana Tek, so the app can't clock you in. Ask a scheduler to set MT_EMPLOYEE_IDS.`);
+  const { map } = await typeMap();
+  const type = map[cat.key];
+  if (!type) throw new Error(`Mariana Tek has no "${cat.label}" shift type yet. In Mariana Tek Admin: Time Clock → Edit Shift Types → add "${cat.label}".`);
+
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  let open = null;
+  try { open = (await shiftsFor(empId, addDaysIso(today, -1))).find(s => !s.end) || null; }
+  catch { open = lastPunch.get(empId) ? { from: 'memo' } : null; }
+  let switched = false;
+  if (open) {
+    try { await punch('out', { employee: Number(empId) || empId, location: Number(LOCATION) || LOCATION }); switched = true; }
+    catch (e) { if (open.from !== 'memo') throw e; }   // memo may be stale; a real open shift must close
+  }
+  const attrs = { employee: Number(empId) || empId, location: Number(LOCATION) || LOCATION,
+                  shift_type: Number(type.id) || type.id };
+  const n = String(note || '').trim().slice(0, 200);
+  if (n) attrs.note = n;
+  try { await punch('in', attrs); }
+  catch (e) {
+    // If the note is what Mariana Tek objects to, the punch matters more.
+    if (n && /note/i.test(e.message)) { delete attrs.note; await punch('in', attrs); }
+    else throw e;
+  }
+  lastPunch.set(empId, { category: cat.key, since: new Date().toISOString(), note: n });
+  return { ok: true, category: cat.key, type: type.name, switched };
+}
+
+async function clockOut(staff, same) {
+  const empId = await employeeIdFor(staff, same);
+  if (!empId) throw new Error(`"${staff.name}" on the Staff tab doesn't match an employee in Mariana Tek.`);
+  await punch('out', { employee: Number(empId) || empId, location: Number(LOCATION) || LOCATION });
+  lastPunch.set(empId, null);
+  return { ok: true };
+}
+
+/** Field names only, never values: what the time clock records look like. */
+async function probeClock(staff, same) {
+  const out = { path: TC_PATH };
+  try { const { map, types } = await typeMap(); out.shiftTypes = types.map(t => t.name); out.mapped = Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v ? v.name : null])); }
+  catch (e) { out.shiftTypes = { error: e.message }; }
+  try { out.employeeFound = !!(await employeeIdFor(staff, same)); } catch (e) { out.employeeFound = { error: e.message }; }
+  try {
+    const r = await get(TC_PATH, { page_size: 3 });
+    const s = (r.data || [])[0];
+    out.shifts = { count: (r.data || []).length, meta: r.meta ? Object.keys(r.meta) : null,
+      sample: s ? { attributes: Object.keys(s.attributes || {}).sort(), relationships: Object.keys(s.relationships || {}).sort() } : null };
+  } catch (e) { out.shifts = { error: e.message }; }
+  return out;
+}
+
 const uidForToken = cid => tokens.get(String(cid || '')) || null;
-module.exports = { enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName };
+module.exports = { enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+  clockStatus, clockIn, clockOut, probeClock, CATEGORIES };

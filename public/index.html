@@ -341,6 +341,24 @@ input[type=text],input[type=date]{
   letter-spacing:.07em;cursor:pointer;
 }
 .slot .acts button.take{background:var(--warn);border-color:var(--warn);color:#1a1200}
+/* ---- time clock ---- */
+.clock{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;margin-bottom:14px}
+.clock.on{border-color:var(--blue);box-shadow:inset 3px 0 0 var(--blue)}
+.clock h2{margin:0 0 6px;font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk)}
+.clock .state{font:700 calc(20px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.03em}
+.clock .state small{display:block;font:400 calc(13px * var(--fs)) system-ui,sans-serif;color:var(--chalk);letter-spacing:0;margin-top:2px}
+.clock .items{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.clock .item{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:calc(14px * var(--fs))}
+.clock .item .tag{font:600 calc(10px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk);display:block}
+.clock button{border:1px solid var(--line);background:transparent;color:var(--white);border-radius:8px;flex:none;
+  padding:8px 13px;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em;cursor:pointer}
+.clock button.go{background:var(--blue);border-color:var(--blue);color:#fff}
+.clock button.stop{background:var(--warn);border-color:var(--warn);color:#1a1200}
+.clock button:disabled{opacity:.5}
+.clock .row{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}
+.clock .totals{margin-top:10px;font-size:calc(12px * var(--fs));color:var(--chalk)}
+.clock .totals b{color:var(--white)}
+.slot .acts button.clockin{background:var(--blue);border-color:var(--blue);color:#fff}
 .ask{margin-top:8px;padding:8px 11px;border-left:2px solid var(--warn);background:rgba(242,180,65,.1);
   border-radius:0 6px 6px 0;font-size:calc(13px * var(--fs))}
 .pick{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
@@ -1335,7 +1353,7 @@ async function intake() {
       localStorage.setItem('gauntlet-email', email);
       $('#dlg').close();
       await bootIdentity();
-      loadSchedule(); loadMembers();
+      loadSchedule(); loadMembers(); loadClock();
     } catch (e) {
       $('#err').textContent = e.message;
       $('#i-go').disabled = false; $('#i-go').textContent = 'Get started';
@@ -1759,6 +1777,120 @@ async function loadSchedule() {
   renderSchedule();
 }
 
+/* ---------- time clock ----------
+ * Clocks you in and out of Mariana Tek's Time Clock, tagged Coaching,
+ * Private Lesson or Admin (the shift types payroll splits on). Shows on
+ * today's Schedule: your classes and privates for today, each one tap. */
+const clock = { data: null, busy: false };
+const CAT_LABEL = { coaching: 'Coaching', private: 'Private Lesson', admin: 'Admin' };
+
+async function loadClock() {
+  if (!me.email) return;
+  try {
+    const r = await fetch(`/api/clock?email=${encodeURIComponent(me.email)}`);
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    clock.data = d;
+  } catch (e) { clock.data = { error: e.message }; }
+  paintClock();
+}
+function paintClock() { const box = $('#clock'); if (box) box.outerHTML = clockHtml(); }
+
+const sinceLabel = iso => {
+  const t = new Date(iso); if (isNaN(t)) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  return `since ${t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+};
+
+function clockHtml() {
+  const d = clock.data;
+  if (!me.email) return '<div id="clock"></div>';
+  if (!d) return '<div id="clock" class="clock"><h2>Time clock</h2><p class="empty" style="margin:0">Checking…</p></div>';
+  if (d.error) return `<div id="clock" class="clock"><h2>Time clock</h2><p class="empty" style="margin:0">${esc(d.error)}</p>
+    <div class="row"><button data-clock="reload">Try again</button></div></div>`;
+  if (!d.enabled) return '<div id="clock"></div>';
+  if (!d.empKnown) return `<div id="clock" class="clock"><h2>Time clock</h2><p class="empty" style="margin:0">Your Staff tab name doesn't match an employee in Mariana Tek yet, so the app can't clock you in. Use the Biz app for now.</p></div>`;
+
+  const on = d.on;
+  const dis = clock.busy ? 'disabled' : '';
+  const missing = (d.categories || []).filter(c => !c.type).map(c => c.label);
+  const state = on
+    ? `<div class="state">On the clock · ${esc(CAT_LABEL[on.category] || 'Shift')}<small>${esc(sinceLabel(on.since))}${on.note ? ' · ' + esc(on.note) : ''}</small></div>`
+    : `<div class="state">Off the clock<small>Tap what you're starting.</small></div>`;
+
+  // Today's classes and privates; the one you're on is marked, not offered.
+  const items = (d.day || []).map(it => {
+    const current = on && on.category === it.category && on.note === it.label;
+    return `<div class="item"><div><span class="tag">${esc(CAT_LABEL[it.category])}</span>${esc(it.label)}</div>
+      ${current ? '<span class="tag" style="color:var(--blue)">clocked in</span>'
+        : `<button class="go" ${dis} data-clock="in" data-cat="${it.category}" data-note="${esc(it.label)}">Clock in</button>`}</div>`;
+  }).join('');
+
+  const adminOn = on && on.category === 'admin';
+  const t = d.week && d.week.totals;
+  const totals = t ? `<div class="totals">This week: <b>${t.coaching}h</b> coaching · <b>${t.private}h</b> privates · <b>${t.admin}h</b> admin${d.week.other ? ` · ${d.week.other}h untagged` : ''}</div>` : '';
+
+  return `<div id="clock" class="clock ${on ? 'on' : ''}"><h2>Time clock</h2>${state}
+    ${items ? `<div class="items">${items}</div>` : ''}
+    <div class="row">
+      ${adminOn ? '' : `<button ${dis} data-clock="in" data-cat="admin" data-note="">Clock in · Admin</button>`}
+      ${on ? '' : `<button ${dis} data-clock="pick">Other…</button>`}
+      ${on ? `<button class="stop" ${dis} data-clock="out">Clock out</button>` : ''}
+    </div>
+    ${missing.length ? `<p class="empty" style="margin:8px 0 0;color:var(--warn);font-style:normal">Mariana Tek has no shift type for ${esc(missing.join(', '))}. Add it in Mariana Tek Admin → Time Clock → Edit Shift Types.</p>` : ''}
+    ${totals}</div>`;
+}
+
+async function clockIn(category, note) {
+  const on = clock.data && clock.data.on;
+  const what = `${CAT_LABEL[category]}${note ? ' · ' + note : ''}`;
+  const ask = on ? `You're on the clock for ${CAT_LABEL[on.category] || 'a shift'}${on.note ? ' (' + on.note + ')' : ''}. Clock out of that and in for ${what}?`
+    : `Clock in for ${what}?`;
+  if (!confirm(ask)) return;
+  await clockPost('/api/clock/in', { category, note });
+}
+async function clockPost(url, body) {
+  clock.busy = true; paintClock();
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: me.email, ...body }) });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+  } catch (e) { alert(e.message); }
+  clock.busy = false;
+  await loadClock();
+  if (sched.view === 'day' && iso(sched.date) === TODAY) renderSchedule();   // refresh slot buttons
+}
+
+function pickCategory() {
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `<h2>Clock in</h2><p class="sub">What are you starting?</p>
+    ${['coaching', 'private', 'admin'].map(k => `<button data-pick="${k}" style="width:100%;margin:5px 0;padding:13px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--white);font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">${CAT_LABEL[k]}</button>`).join('')}
+    <input type="text" id="pk-note" placeholder="note (optional), e.g. covering 6pm" style="margin-top:6px">`;
+  $('#sheet').querySelectorAll('button[data-pick]').forEach(b => b.onclick = () => {
+    const note = $('#pk-note').value.trim();
+    $('#dlg').close();
+    clockIn(b.dataset.pick, note);
+  });
+}
+
+$('#pane-schedule').addEventListener('click', e => {
+  const b = e.target.closest('button[data-clock]'); if (!b || clock.busy) return;
+  const act = b.dataset.clock;
+  if (act === 'reload') { clock.data = null; paintClock(); return loadClock(); }
+  if (act === 'pick') return pickCategory();
+  if (act === 'out') {
+    const on = clock.data && clock.data.on;
+    if (!confirm(`Clock out${on ? ' of ' + (CAT_LABEL[on.category] || 'your shift') : ''}?`)) return;
+    return clockPost('/api/clock/out', {});
+  }
+  if (act === 'in') return clockIn(b.dataset.cat, b.dataset.note);
+});
+
+// Keep the running time honest while the app sits open.
+setInterval(() => { if (clock.data && clock.data.on) paintClock(); }, 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && clock.data) loadClock(); });
+
 const viewToggle = () => `<div class="viewtog" id="viewtog">
     <button data-view="day" aria-pressed="${sched.view === 'day'}">Day</button>
     <button data-view="week" aria-pressed="${sched.view === 'week'}">Week</button>
@@ -1867,6 +1999,7 @@ function renderSchedule() {
       ${me.canSchedule ? `<div class="acts"><button data-act="delevent" data-row="${e.row}">Remove</button></div>` : ''}
     </div>`).join('');
 
+  const isToday = iso(sched.date) === TODAY;
   const body = sched.slots.length ? sched.slots.map(s => {
     const mine = me.name && s.coach === me.name;
     const req = s.request;
@@ -1875,6 +2008,12 @@ function renderSchedule() {
     if (mine && !req) acts.push(`<button data-act="cover" data-row="${s.row}">Need cover</button>`,
                                 `<button data-act="trade" data-row="${s.row}">Ask a trade</button>`);
     if (req && req.from !== me.name) acts.push(`<button class="take" data-act="take" data-req="${req.row}">Take it</button>`);
+    // Your class, today: one tap clocks you in for it (Coaching).
+    const assisting = me.name && String(s.assisting || '').split(/\s*,\s*/).includes(me.name);
+    const label = `${s.time} ${s.klass || 'Class'}`.trim();
+    const onIt = clock.data && clock.data.on && clock.data.on.note === label;
+    if ((mine || assisting) && isToday && !s.cancelled && !s.closed && clock.data && clock.data.empKnown && !onIt)
+      acts.unshift(`<button class="clockin" data-clock="in" data-cat="coaching" data-note="${esc(label)}">Clock in</button>`);
     if (me.canSchedule) acts.push(
       `<button data-act="assign" data-row="${s.row}">Assign</button>`,
       `<button data-act="edit" data-row="${s.row}">Edit</button>`,
@@ -1897,7 +2036,7 @@ function renderSchedule() {
   const addEvt = me.canSchedule
     ? `<button id="addevent" style="width:100%;margin-top:6px;padding:12px;border-radius:10px;border:1px dashed var(--line);background:transparent;color:var(--chalk);font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">+ Add event or closure</button>`
     : '';
-  $('#pane-schedule').innerHTML = nav + events + body + add + addEvt;
+  $('#pane-schedule').innerHTML = nav + (isToday ? clockHtml() : '') + events + body + add + addEvt;
   if ($('#addevent')) $('#addevent').onclick = addEvent;
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 1); loadSchedule(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 1); loadSchedule(); };
@@ -2313,6 +2452,7 @@ if ('serviceWorker' in navigator) {
   load();
   loadSchedule();
   loadNotes();
+  loadClock();
 })();
 </script>
 </body>
