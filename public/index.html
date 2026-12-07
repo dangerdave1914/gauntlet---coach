@@ -2278,7 +2278,17 @@ async function saveHours() {
     const r = await fetch('/api/private-hours', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: me.email, coachEmail: ph.coach, hours: ph.draft }) });
     const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.status);
-    dlg.close();
+    const saved = ph.data.hours.find(h => h.email === ph.coach);
+    if (saved) saved.hours = d.hours; else ph.data.hours.push({ email: ph.coach, hours: d.hours, coach: '', by: me.name, at: 'just now' });
+    ph.fromChart = false;
+    const mt = d.mt;
+    const msg = !mt ? 'Saved.'
+      : mt.ok ? (mt.unchanged ? 'Saved. Mariana Tek already had these hours.'
+                 : `Saved and pushed to Mariana Tek: ${mt.slots} weekly slot${mt.slots === 1 ? '' : 's'} are now this coach's appointment availability.`)
+               + (mt.skipped && mt.skipped.length ? ` (${mt.skipped.join(', ')} not pushed yet.)` : '')
+      : `Saved here, but Mariana Tek didn't update: ${mt.error}`;
+    $('#sheet').innerHTML = `<h2>Private lesson hours</h2><p class="sub" style="color:${mt && !mt.ok ? 'var(--warn)' : 'var(--white)'}">${esc(msg)}</p>
+      <footer style="position:static;padding:0;background:none;margin-top:12px"><button class="primary" onclick="dlg.close()">Done</button></footer>`;
   } catch (e) { $('#ph-err').textContent = e.message; b.disabled = false; b.textContent = 'Save'; }
 }
 
