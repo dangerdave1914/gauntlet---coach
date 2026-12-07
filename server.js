@@ -1826,8 +1826,18 @@ app.get('/api/members/search', async (req, res) => {
     await warm();
     if (!(cache.staff || []).some(s => s.email === email)) return res.status(403).json({ error: 'Register as staff to search members.' });
     if (!mariana.enabled()) return res.json({ enabled: false, results: [] });
-    res.json({ enabled: true, results: await mariana.searchMembers(req.query.q) });
+    res.json({ enabled: true, ...mariana.searchMembers(req.query.q) });
   } catch (e) { console.error('member search:', e.message); res.status(424).json({ error: e.message }); }
+});
+
+/** Private Lesson credits for the members a search is showing. */
+app.get('/api/members/packs', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').toLowerCase().trim();
+    await warm();
+    if (!(cache.staff || []).some(s => s.email === email)) return res.status(403).json({ error: 'Staff only.' });
+    res.json({ packs: await mariana.packsFor(String(req.query.cids || '').split(',').filter(Boolean)) });
+  } catch (e) { res.status(424).json({ error: e.message }); }
 });
 
 /** Private-lesson clients, upcoming privates and pack balances, from Mariana

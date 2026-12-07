@@ -1794,40 +1794,84 @@ async function availabilityCheck(pid, coaches) {
 /* ------------------------------------------------------ member search */
 
 /**
- * Finds members by name or email for booking a private, with each one's
- * live Private Lesson credits from Mariana Tek. Which /users filter this
- * account honours isn't documented, so a few are tried; whatever comes back
- * is re-checked against the query here, so a filter Mariana Tek ignores
- * can't hand back unrelated people. The browser gets opaque client tokens,
- * never member ids.
+ * Mariana Tek's /users filters for names aren't documented and the ones
+ * tried were ignored (a first-name search for a regular came back empty),
+ * so the app keeps its own index: every member's id, first and last name
+ * and email, paged in at boot and refreshed every 6 hours. Searching it is
+ * instant, works from the first letter, and narrows as more is typed.
+ * Credit balances are looked up separately for the names on screen.
  */
-async function searchMembers(q) {
-  q = String(q || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-  const terms = q.toLowerCase().split(' ').filter(Boolean);
-  if (!terms.length || q.length < 2) return [];
-  const nameOf = u => [ (u.attributes || {}).first_name, (u.attributes || {}).last_name ].filter(Boolean).join(' ');
-  const hits = u => { const hay = (nameOf(u) + ' ' + ((u.attributes || {}).email || '')).toLowerCase();
-                      return terms.every(t => hay.includes(t)); };
-  const tries = [{ search: q }, { name: q }, { full_name: q },
-    { last_name: terms[terms.length - 1] }, { first_name: terms[0] }, { email: q }];
-  let found = [];
-  for (const params of tries) {
+const IDX_REFRESH_MS = Number(process.env.MEMBER_INDEX_HOURS || 6) * 3600 * 1000;
+const IDX_MAX_PAGES = Number(process.env.MEMBER_INDEX_MAX_PAGES || 400);
+const idx = { list: [], at: 0, loading: null, loaded: 0, total: null, error: null };
+
+function loadIndex() {
+  if (idx.loading) return idx.loading;
+  idx.loading = (async () => {
+    const out = [];
+    let page = 1, pages = null;
+    idx.loaded = 0; idx.error = null;
     try {
-      const j = await get('/users', { ...params, page_size: 50 });
-      found = (j.data || []).filter(hits);
-    } catch { found = []; }
-    if (found.length) break;
+      for (; page <= IDX_MAX_PAGES; page++) {
+        const body = await get('/users', { page_size: 100, page });
+        for (const u of body.data || []) {
+          const a = u.attributes || {};
+          const first = String(a.first_name || '').trim(), last = String(a.last_name || '').trim();
+          out.push({ uid: String(u.id), first, last, email: String(a.email || '').trim(),
+                     key: `${first} ${last}`.toLowerCase(), em: String(a.email || '').toLowerCase() });
+        }
+        idx.loaded = out.length;
+        const pg = body.meta && body.meta.pagination;
+        if (pg && pg.pages) { pages = pg.pages; idx.total = pg.count || null; }
+        if (!(body.data || []).length || (pages && page >= pages)) break;
+        // Not the first build: swap in as soon as the new list is complete.
+      }
+      idx.list = out; idx.at = Date.now();
+      console.log(`member index: ${out.length} members in ${page} page(s)`);
+    } catch (e) { idx.error = e.message; console.error('member index:', e.message); if (!idx.list.length) idx.list = out; }
+    finally { idx.loading = null; }
+  })();
+  return idx.loading;
+}
+if (KEY) {
+  setTimeout(() => loadIndex().catch(() => {}), 15000);
+  setInterval(() => loadIndex().catch(() => {}), IDX_REFRESH_MS);
+}
+
+/** Names only, instant. Every typed word must start a word of the name or
+ *  appear in the email; first-name starts rank first. */
+function searchMembers(q, limit = 15) {
+  const terms = String(q || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const status = { ready: !!idx.at, loading: !!idx.loading, loaded: idx.loaded, total: idx.total, error: idx.error };
+  if (!terms.length) return { results: [], status };
+  if (!idx.at && !idx.loading) loadIndex().catch(() => {});
+  const scored = [];
+  for (const m of idx.list) {
+    const words = m.key.split(/[\s'-]+/).filter(Boolean);
+    let score = 0, ok = true;
+    for (const t of terms) {
+      if (m.first.toLowerCase().startsWith(t)) score += 3;
+      else if (words.some(w => w.startsWith(t))) score += 2;
+      else if (m.em.includes(t)) score += 1;
+      else { ok = false; break; }
+    }
+    if (ok) scored.push({ m, score });
   }
-  const seen = new Set();
-  found = found.filter(u => !seen.has(String(u.id)) && seen.add(String(u.id))).slice(0, 8);
-  const out = found.map(u => {
-    const uid = String(u.id), em = String((u.attributes || {}).email || '');
-    clientNames.set(uid, nameOf(u) || 'Member');
-    return { uid, cid: tokenFor(uid), name: nameOf(u) || 'Member',
-             email: em ? em.replace(/^(.).*?(@.*)$/, '$1•••$2') : '' };
+  scored.sort((a, b) => b.score - a.score || a.m.key.localeCompare(b.m.key));
+  const results = scored.slice(0, limit).map(({ m }) => {
+    const name = [m.first, m.last].filter(Boolean).join(' ') || 'Member';
+    clientNames.set(m.uid, name);
+    return { cid: tokenFor(m.uid), name, email: m.email ? m.email.replace(/^(.).*?(@.*)$/, '$1•••$2') : '' };
   });
-  await pool(out, async m => { try { m.pack = await packFor(m.uid); } catch (e) { m.pack = null; m.packError = e.message; } });
-  return out.map(({ uid, ...m }) => m);
+  return { results, more: scored.length > limit ? scored.length - limit : 0, status };
+}
+
+/** Private Lesson balances for members already shown (by client token). */
+async function packsFor(cids) {
+  const list = [...new Set((cids || []).map(String))].slice(0, 15)
+    .map(cid => ({ cid, uid: tokens.get(cid) })).filter(x => x.uid);
+  await pool(list, async x => { try { x.pack = await packFor(x.uid); } catch (e) { x.pack = null; x.packError = e.message; } });
+  return Object.fromEntries(list.map(x => [x.cid, { pack: x.pack, packError: x.packError || null }]));
 }
 
 /* ------------------------------- push private hours as availability */
@@ -1906,5 +1950,5 @@ async function pushAvailability({ pid, ptype = 'employee', hours }) {
   throw err;
 }
 
-module.exports = { pushAvailability, searchMembers, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+module.exports = { pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
