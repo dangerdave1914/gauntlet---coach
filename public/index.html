@@ -443,14 +443,17 @@ input[type=text],input[type=date]{
   padding:8px 8px 8px 0;text-align:right;font-size:calc(11px * var(--fs));color:var(--chalk);
   border-top:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap;
 }
-.wk-cell{border-top:1px solid var(--line);border-left:1px solid var(--line);padding:4px;min-height:44px}
+.wk-cell{border-top:1px solid var(--line);border-left:1px solid var(--line);padding:4px;min-height:44px;display:flex;flex-direction:column;gap:4px}
+.wk-cell>.wk-card{flex:1 1 auto;height:auto}
 .wk-cell.today{background:rgba(61,139,255,.05)}
 .wk-card{
   background:rgba(61,139,255,.16);border-left:3px solid var(--blue);border-radius:0 6px 6px 0;
   padding:6px 7px;height:100%;
 }
-button.wk-card{display:block;width:100%;text-align:left;color:inherit;font:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
+button.wk-card{display:flex;flex-direction:column;justify-content:flex-start;width:100%;text-align:left;color:inherit;font:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
 button.wk-card:active{filter:brightness(1.3)}
+.wk-card.priv{background:rgba(54,196,140,.16);border-left-color:#36C48C}
+.wk-card.priv.me{background:rgba(54,196,140,.30);box-shadow:inset 0 0 0 1px #36C48C}
 .wk-card.me{background:rgba(61,139,255,.32);box-shadow:inset 0 0 0 1px var(--blue)}
 .slot.jumped{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue)}
 .wk-card .n{display:block;font-size:calc(13px * var(--fs));font-weight:600;line-height:1.25}
@@ -1827,7 +1830,7 @@ async function loadSchedule({ quiet = false, fresh = false } = {}) {
 /* Your classes and privates on the day you're looking at, and whether each
  * is already on your timesheet. Drives Clock in / Log hours on the cards. */
 async function loadMyDay(date) {
-  if (!me.email || date > TODAY) { sched.mine = null; return; }
+  if (!me.email) { sched.mine = null; return; }
   try {
     const r = await fetch(`/api/clock/day?date=${date}&email=${encodeURIComponent(me.email)}`);
     const d = await r.json();
@@ -2132,7 +2135,7 @@ $('#pane-schedule').addEventListener('click', e => {
   sched.view = 'day';
   sched.date = new Date(c.dataset.go + 'T12:00:00');
   sched.mine = null;
-  sched.focus = { date: c.dataset.go, time: c.dataset.time || '', scrolled: false };
+  sched.focus = { date: c.dataset.go, time: c.dataset.time || '', kind: c.dataset.kind || 'class', scrolled: false };
   loadSchedule();
 });
 
@@ -2146,7 +2149,7 @@ async function loadWeek() {
   $('#pane-schedule').classList.add('week');
   $('#pane-schedule').innerHTML = '<p class="empty">Loading…</p>';
   try {
-    const r = await fetch(`/api/week?start=${iso(sched.date)}`);
+    const r = await fetch(`/api/week?start=${iso(sched.date)}&email=${encodeURIComponent(me.email || '')}`);
     const d = await r.json();
     if (d.error) throw new Error(d.error);
     sched.week = d; sched.staff = d.staff || [];
@@ -2167,7 +2170,7 @@ function renderWeek() {
   // hour — same shape as the Mariana grid without the dead space between 7am
   // and noon that makes you scroll past nothing on a phone.
   const times = [...new Set(w.days.flatMap(d =>
-    [...d.slots.map(s => s.time), ...d.events.map(e => e.time).filter(Boolean)]))]
+    [...d.slots.map(s => s.time), ...d.events.map(e => e.time).filter(Boolean), ...(d.privates || []).map(p => p.time)]))]
     .sort((a, b) => minutes(a) - minutes(b));
 
   const head = `<div class="wk-head"></div>` + w.days.map(d => {
@@ -2178,11 +2181,10 @@ function renderWeek() {
 
   const body = times.map(t => {
     const cells = w.days.map(d => {
-      const slot = d.slots.find(s => s.time === t);
-      const evt = d.events.find(e => e.time === t);
-      let card = '';
-      const mine = slot && (slot.mine != null ? slot.mine : (me.name && slot.coach === me.name));
-      if (slot) card = `<button class="wk-card ${slot.cancelled ? 'off' : ''} ${slot.request ? 'ask' : ''} ${mine ? 'me' : ''}"
+      // Everything that starts at this time: classes, privates, events.
+      let card = d.slots.filter(s => s.time === t).map(slot => {
+        const mine = slot.mine != null ? slot.mine : (me.name && slot.coach === me.name);
+        return `<button class="wk-card ${slot.cancelled ? 'off' : ''} ${slot.request ? 'ask' : ''} ${mine ? 'me' : ''}"
           data-go="${esc(d.date)}" data-time="${esc(t)}" aria-label="Open ${esc(t)} ${esc(slot.klass || 'class')} on ${esc(d.date)}">
           <span class="n">${esc(slot.coach || 'Unassigned')}</span>
           ${slot.klass ? `<span class="c">${esc(slot.klass)}</span>` : ''}
@@ -2190,9 +2192,14 @@ function renderWeek() {
           ${slot.request ? '<span class="tag">needs cover</span>' : ''}
           ${slot.popUp && slot.source === 'mariana' ? '<span class="tag">pop-up</span>' : ''}
         </button>`;
-      else if (evt) card = `<button class="wk-card evt" data-go="${esc(d.date)}">
+      }).join('');
+      card += (d.privates || []).filter(p => p.time === t).map(p => `<button class="wk-card priv ${p.mine ? 'me' : ''}"
+          data-go="${esc(d.date)}" data-time="${esc(t)}" data-kind="private" aria-label="Open private with ${esc(p.client)} at ${esc(t)} on ${esc(d.date)}">
+          <span class="n">${esc(p.client)}</span>
+          <span class="c">Private${p.mine ? '' : ' · ' + esc(p.coach)}</span></button>`).join('');
+      if (!card) card = d.events.filter(e => e.time === t).map(evt => `<button class="wk-card evt" data-go="${esc(d.date)}">
           <span class="n">${esc(evt.title)}</span>
-          ${evt.who ? `<span class="c">${esc(evt.who)}</span>` : ''}</button>`;
+          ${evt.who ? `<span class="c">${esc(evt.who)}</span>` : ''}</button>`).join('');
       return `<div class="wk-cell ${d.date === todayIso ? 'today' : ''}">${card}</div>`;
     }).join('');
     return `<div class="wk-time">${esc(t)}</div>` + cells;
@@ -2294,7 +2301,7 @@ function renderSchedule() {
   // Your privates that day, so they can be confirmed like classes.
   const privs = myItems.filter(it => it.category === 'private');
   const privHtml = privs.length ? `<h2 class="sec">Your privates</h2>` + privs.map(it => `
-    <div class="slot"><div class="top"><span class="when">${esc(it.time)}</span><span class="cls">Private lesson</span></div>
+    <div class="slot" data-time="${esc(it.time)}" data-kind="private"><div class="top"><span class="when">${esc(it.time)}</span><span class="cls">Private lesson</span></div>
       <div class="who">${esc(it.label.replace(/^.*?Private: /, ''))}${it.endTime ? `<span class="until"> · until ${esc(it.endTime)}</span>` : ''}</div>
       ${it.logged ? `<div class="logged">On your timesheet · ${esc(it.logged.in)}–${esc(it.logged.out || 'now')}</div>` : ''}
       ${timeActs(it).length ? `<div class="acts">${timeActs(it).join('')}</div>` : ''}</div>`).join('') : '';
@@ -2317,7 +2324,7 @@ function focusSlot() {
   const f = sched.focus;
   if (!f) return;
   if (f.date !== iso(sched.date)) { sched.focus = null; return; }
-  const el = f.time && [...document.querySelectorAll('#pane-schedule .slot')].find(x => x.dataset.time === f.time);
+  const el = f.time && [...document.querySelectorAll('#pane-schedule .slot')].find(x => x.dataset.time === f.time && (x.dataset.kind || 'class') === f.kind);
   if (!el) return;
   el.classList.add('jumped');
   if (!f.scrolled) { f.scrolled = true; requestAnimationFrame(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' })); }
