@@ -455,6 +455,19 @@ button.wk-card:active{filter:brightness(1.3)}
 .wk-card.priv{background:rgba(54,196,140,.16);border-left-color:#36C48C}
 .wk-card.priv.me{background:rgba(54,196,140,.30);box-shadow:inset 0 0 0 1px #36C48C}
 .wk-card.me{background:rgba(61,139,255,.32);box-shadow:inset 0 0 0 1px var(--blue)}
+.phours-btn{display:block;width:100%;margin:-4px 0 12px;padding:9px;border-radius:9px;border:1px solid #36C48C;background:rgba(54,196,140,.12);color:#36C48C;
+  font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;cursor:pointer}
+.ph-days{display:flex;flex-direction:column;gap:8px}
+.ph-day{display:grid;grid-template-columns:34px minmax(0,1fr) 32px;align-items:start;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
+.ph-day b{padding-top:7px;font-size:calc(13px * var(--fs))}
+.ph-ranges{display:flex;flex-direction:column;gap:6px}
+.ph-range{display:flex;align-items:center;gap:4px;min-width:0}
+.ph-range input{flex:1 1 0;width:0;min-width:0;margin:0;padding:6px 4px;font-size:calc(13px * var(--fs))}
+.ph-none{color:var(--chalk);padding-top:7px;font-size:calc(13px * var(--fs))}
+.ph-x,.ph-add{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--chalk);font-size:18px;line-height:1;cursor:pointer}
+.ph-add{color:#36C48C;border-color:#36C48C}
+.ph-other{font-size:calc(12px * var(--fs));color:var(--chalk);margin:4px 0}
+.ph-other b{color:var(--white);margin-right:6px}
 .slot.jumped{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue)}
 .wk-card .n{display:block;font-size:calc(13px * var(--fs));font-weight:600;line-height:1.25}
 .wk-card .c{display:block;font-size:calc(11px * var(--fs));color:var(--chalk);margin-top:1px}
@@ -2126,7 +2139,84 @@ $('#pane-schedule').addEventListener('click', e => {
 const viewToggle = () => `<div class="viewtog" id="viewtog">
     <button data-view="day" aria-pressed="${sched.view === 'day'}">Day</button>
     <button data-view="week" aria-pressed="${sched.view === 'week'}">Week</button>
-  </div>`;
+  </div>${me.email ? '<button class="phours-btn" id="phours">Private lesson hours</button>' : ''}`;
+
+/* ---- private lesson hours: each coach's standing weekly times ---- */
+const PH_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const ph = { data: null, coach: '', draft: {} };
+const fmtHM = t => { const [h, m] = t.split(':').map(Number); return `${(h % 12) || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'a' : 'p'}`; };
+
+async function openHours() {
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = '<h2>Private lesson hours</h2><p class="sub">Loading…</p>';
+  try {
+    const r = await fetch(`/api/private-hours?email=${encodeURIComponent(me.email)}`);
+    const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.status);
+    ph.data = d; ph.coach = me.email;
+  } catch (e) { $('#sheet').innerHTML = `<h2>Private lesson hours</h2><p class="err">${esc(e.message)}</p>
+    <footer style="position:static;padding:0;background:none"><button onclick="dlg.close()">Close</button></footer>`; return; }
+  pickHoursCoach(me.email);
+}
+function pickHoursCoach(email) {
+  ph.coach = email;
+  const saved = ph.data.hours.find(h => h.email === email);
+  const start = saved ? saved.hours : (email === me.email && ph.data.suggested) || {};
+  ph.draft = JSON.parse(JSON.stringify(start));
+  ph.fromChart = !saved && email === me.email && !!ph.data.suggested;
+  paintHours();
+}
+function paintHours() {
+  const d = ph.data;
+  const saved = d.hours.find(h => h.email === ph.coach);
+  const others = d.all ? d.hours.filter(h => h.email !== ph.coach && Object.keys(h.hours).length) : [];
+  $('#sheet').innerHTML = `
+    <h2>Private lesson hours</h2>
+    ${d.all ? `<select id="ph-coach">${d.coaches.map(c => `<option value="${esc(c.email)}" ${c.email === ph.coach ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
+    <p class="sub">${ph.fromChart ? 'Filled in from your printed chart. Check it and Save.'
+      : saved ? `Last set by ${esc(saved.by)} · ${esc(saved.at)}` : 'Set the times you take private lessons each week.'}</p>
+    <div class="ph-days">${PH_DAYS.map(day => `<div class="ph-day">
+        <b>${day}</b>
+        <div class="ph-ranges">${(ph.draft[day] || []).map((r, i) => `<span class="ph-range">
+            <input type="time" step="900" data-day="${day}" data-i="${i}" data-k="start" value="${esc(r.start)}">
+            <span>–</span>
+            <input type="time" step="900" data-day="${day}" data-i="${i}" data-k="end" value="${esc(r.end)}">
+            <button class="ph-x" data-day="${day}" data-i="${i}" aria-label="Remove">×</button></span>`).join('')
+          || '<span class="ph-none">None</span>'}</div>
+        <button class="ph-add" data-day="${day}" aria-label="Add a time on ${day}">+</button>
+      </div>`).join('')}</div>
+    ${others.length ? `<p class="sub" style="margin-top:14px">Other coaches</p>${others.map(h => `<div class="ph-other"><b>${esc(h.coach)}</b>
+      ${PH_DAYS.filter(x => h.hours[x]).map(x => `${x} ${h.hours[x].map(r => fmtHM(r.start) + '–' + fmtHM(r.end)).join(', ')}`).join(' · ')}</div>`).join('')}` : ''}
+    <footer style="position:static;padding:0;gap:8px;background:none;margin-top:12px">
+      <button onclick="dlg.close()">Cancel</button>
+      <button class="primary" id="ph-save">Save</button>
+    </footer><div class="err" id="ph-err"></div>`;
+  if ($('#ph-coach')) $('#ph-coach').onchange = e => pickHoursCoach(e.target.value);
+  $('#ph-save').onclick = saveHours;
+}
+$('#sheet').addEventListener('input', e => {
+  const t = e.target.closest('.ph-range input'); if (!t) return;
+  ph.draft[t.dataset.day][Number(t.dataset.i)][t.dataset.k] = t.value;
+});
+$('#sheet').addEventListener('click', e => {
+  const add = e.target.closest('.ph-add'), x = e.target.closest('.ph-x');
+  if (add) { const list = ph.draft[add.dataset.day] = ph.draft[add.dataset.day] || [];
+    const last = list[list.length - 1]; const s0 = last ? last.end : '10:00';
+    const [h, m] = s0.split(':').map(Number); const e0 = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    list.push({ start: s0, end: e0 }); ph.fromChart = false; paintHours(); }
+  if (x) { ph.draft[x.dataset.day].splice(Number(x.dataset.i), 1); if (!ph.draft[x.dataset.day].length) delete ph.draft[x.dataset.day]; paintHours(); }
+});
+async function saveHours() {
+  for (const day of PH_DAYS) for (const r of ph.draft[day] || []) {
+    if (!r.start || !r.end || r.start >= r.end) { $('#ph-err').textContent = `${day}: each time needs a start before its end.`; return; }
+  }
+  const b = $('#ph-save'); b.disabled = true; b.textContent = 'Saving…';
+  try {
+    const r = await fetch('/api/private-hours', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: me.email, coachEmail: ph.coach, hours: ph.draft }) });
+    const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.status);
+    dlg.close();
+  } catch (e) { $('#ph-err').textContent = e.message; b.disabled = false; b.textContent = 'Save'; }
+}
 
 // Tap a class on the week grid: open that day in Day view, scrolled to it,
 // with its Clock in / Log hours / swap buttons right there.
@@ -2140,6 +2230,7 @@ $('#pane-schedule').addEventListener('click', e => {
 });
 
 $('#pane-schedule').addEventListener('click', e => {
+  if (e.target.closest('#phours')) return openHours();
   const b = e.target.closest('#viewtog button'); if (!b) return;
   sched.view = b.dataset.view;
   loadSchedule();

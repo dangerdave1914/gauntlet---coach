@@ -1575,6 +1575,126 @@ function sameCoach(a, b) {
   return s.length > 0 && s.every(t => l.includes(t));
 }
 
+/* ------------------------------------------------ private lesson hours */
+
+/**
+ * Each coach's standing weekly hours for private lessons: the times they
+ * point new clients to. One row per coach on Master Control's "Private
+ * Hours" tab, readable and fixable by hand:
+ *   Coach | Email | Hours | Updated By | Updated At
+ * Hours reads like "Mon 10:00-13:00; Tue 07:00-08:00, 10:00-12:00".
+ * A coach sees and sets their own; schedulers and confirmers see and set
+ * anyone's.
+ */
+const HOURS_TAB = 'Private Hours';
+const HOURS_HEADERS = ['Coach', 'Email', 'Hours', 'Updated By', 'Updated At'];
+const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const toMin = t => { const m = String(t).match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 60 + Number(m[2]) : NaN; };
+const toHM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/** { Mon: [{start:'10:00', end:'13:00'}], ... }: sorted, overlaps merged, bad ranges dropped. */
+function cleanHours(h) {
+  const out = {};
+  for (const d of WEEK) {
+    const list = (Array.isArray(h && h[d]) ? h[d] : [])
+      .map(r => [toMin(r.start), toMin(r.end)])
+      .filter(([a, b]) => a >= 0 && b <= 24 * 60 && a < b)
+      .sort((x, y) => x[0] - y[0]);
+    const merged = [];
+    for (const r of list) {
+      const last = merged[merged.length - 1];
+      if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else merged.push([...r]);
+    }
+    if (merged.length) out[d] = merged.map(([a, b]) => ({ start: toHM(a), end: toHM(b) }));
+  }
+  return out;
+}
+const hoursText = h => WEEK.filter(d => h[d]).map(d => `${d} ${h[d].map(r => `${r.start}-${r.end}`).join(', ')}`).join('; ');
+function parseHours(text) {
+  const h = {};
+  for (const part of String(text || '').split(';')) {
+    const m = part.trim().match(/^([A-Za-z]{3})[a-z]*\s+(.+)$/);
+    if (!m) continue;
+    const d = WEEK.find(x => x.toLowerCase() === m[1].toLowerCase()); if (!d) continue;
+    h[d] = m[2].split(',').map(r => r.trim().match(/^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/)).filter(Boolean)
+      .map(r => ({ start: r[1].padStart(5, '0'), end: r[2].padStart(5, '0') }));
+  }
+  return cleanHours(h);
+}
+async function loadHours() {
+  return (await readTab(CURRICULUM, HOURS_TAB)).map((r, i) => ({
+    row: i + 2, coach: cell(r, 0), email: cell(r, 1).toLowerCase(), hours: parseHours(cell(r, 2)),
+    by: cell(r, 3), at: cell(r, 4),
+  })).filter(x => x.email);
+}
+
+app.get('/api/private-hours', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').toLowerCase().trim();
+    await warm();
+    const me = (cache.staff || []).find(s => s.email === email);
+    if (!me) return res.status(403).json({ error: 'Register as staff to see private lesson hours.' });
+    const all = SCHEDULERS.includes(email) || CONFIRMERS.includes(email);
+    const rows = await loadHours();
+    res.json({
+      all, me: { name: me.name, email },
+      coaches: all ? (cache.staff || []).map(s => ({ name: s.name, email: s.email })) : [{ name: me.name, email }],
+      hours: rows.filter(r => all || r.email === email).map(({ row, ...r }) => r),
+      // David's printed "Private & Class Schedule" (Dec 2026), offered until
+      // he saves his own. Two cells had no end time: Tue "7a" is read as
+      // 7-8 AM, Wed "6:30p till" as 6:30-8:30 PM.
+      suggested: email === OWNER_EMAIL && !rows.some(r => r.email === email) ? {
+        Mon: [{ start: '10:00', end: '13:00' }],
+        Tue: [{ start: '07:00', end: '08:00' }, { start: '10:00', end: '12:00' }, { start: '13:00', end: '15:00' }],
+        Wed: [{ start: '10:00', end: '13:00' }, { start: '18:30', end: '20:30' }],
+        Thu: [{ start: '10:00', end: '12:00' }, { start: '13:00', end: '15:00' }],
+        Fri: [{ start: '10:00', end: '12:00' }, { start: '13:00', end: '16:00' }],
+        Sat: [{ start: '13:00', end: '16:00' }],
+      } : null,
+    });
+  } catch (e) { console.error('private hours:', e.message); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/private-hours', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    await warm();
+    const me = (cache.staff || []).find(s => s.email === email);
+    if (!me) return res.status(403).json({ error: 'Register as staff to set private lesson hours.' });
+    const all = SCHEDULERS.includes(email) || CONFIRMERS.includes(email);
+    const forEmail = String(req.body.coachEmail || email).toLowerCase().trim();
+    if (forEmail !== email && !all) return res.status(403).json({ error: 'You can only set your own hours.' });
+    const coach = (cache.staff || []).find(s => s.email === forEmail);
+    if (!coach) return res.status(400).json({ error: 'That coach isn\'t on the Staff tab.' });
+    const hours = cleanHours(req.body.hours || {});
+    const stamp = new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' });
+    const row = [coach.name, forEmail, hoursText(hours), me.name, stamp];
+    const existing = (await loadHours()).find(r => r.email === forEmail);
+    if (existing) await updateRange(CURRICULUM, HOURS_TAB, `A${existing.row}:E${existing.row}`, [row]);
+    else {
+      if (!(await tabNames(CURRICULUM)).includes(HOURS_TAB)) await appendRow(CURRICULUM, HOURS_TAB, HOURS_HEADERS);
+      await appendRow(CURRICULUM, HOURS_TAB, row);
+    }
+    console.log(`private hours for ${coach.name} set by ${me.name}: ${row[2]}`);
+    res.json({ ok: true, hours });
+  } catch (e) { console.error('save private hours:', e.message); res.status(424).json({ error: e.message }); }
+});
+
+/** Read-only: how Mariana Tek stores a coach's appointment availability,
+ *  and what creating one requires. Groundwork for pushing these hours there. */
+app.get('/api/private-hours/mt-check', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').toLowerCase().trim();
+    await warm();
+    const me = (cache.staff || []).find(s => s.email === email);
+    if (!me) return res.status(403).json({ error: 'Staff only.' });
+    if (!mariana.enabled()) return res.json({ enabled: false });
+    const coaches = await mariana.privateCoaches(gymToday());
+    const pid = mariana.coachIdFor(me.name, coaches, sameCoach);
+    res.json({ coach: me.name, providerId: pid || null, ...(await mariana.availabilityCheck(pid, coaches)) });
+  } catch (e) { res.status(424).json({ error: e.message }); }
+});
+
 /* ------------------------------------------------- private-lesson ledger */
 
 /**

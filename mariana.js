@@ -1752,5 +1752,44 @@ async function creditTestDry(email) {
   };
 }
 
-module.exports = { creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------------- appointment availability check */
+
+/**
+ * Read-only, plus one empty POST that can't create anything (no provider,
+ * no times): what a coach's existing availability looks like, which
+ * methods the endpoints accept, and what a new availability requires.
+ */
+async function availabilityCheck(pid, coaches) {
+  const out = {};
+  const prov = (coaches || []).find(c => String(c.pid) === String(pid));
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  const opt = async path => {
+    try {
+      const r = await fetch(BASE + path, { method: 'OPTIONS', headers: { Authorization: `Bearer ${KEY}`, Accept: 'application/json' },
+                                           signal: AbortSignal.timeout(15000) });
+      return { status: r.status, allow: r.headers.get('allow') };
+    } catch (e) { return { error: e.message }; }
+  };
+  for (const path of ['/appointments/availabilities', '/appointments/timeblocks', '/appointments/schedules', '/appointments/working_hours']) {
+    const o = { options: await opt(path) };
+    if (pid) {
+      try {
+        const j = await appt(path, { provider_id: pid, provider_type: (prov && prov.type) || 'employee',
+          start_date: utcZ(today, '00:00:00'), end_date: utcZ(addDaysIso(today, 14), '23:59:59'), per_page: 25 });
+        const list = listOfAppt(j);
+        o.count = list.length;
+        o.sample = list.slice(0, 2);
+        o.fields = [...new Set(list.flatMap(x => Object.keys(x || {})))];
+      } catch (e) { o.readError = e.message.slice(0, 300); }
+    }
+    try {
+      await appt(path, {}, { method: 'POST', body: {}, contentType: 'application/json' });
+      o.emptyPost = 'UNEXPECTED: accepted';
+    } catch (e) { o.emptyPost = { status: e.status, said: (e.body ? JSON.stringify(e.body) : e.message).slice(0, 500) }; }
+    out[path] = o;
+  }
+  return out;
+}
+
+module.exports = { availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
