@@ -88,6 +88,12 @@ main{flex:1;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-
 main::-webkit-scrollbar{display:none}
 section{flex:none;width:100%;scroll-snap-align:start;overflow-y:auto;padding:14px var(--pad) 90px}
 
+/* ---- sheet links (Workout pane) ---- */
+.sheetlinks{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-bottom:14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.sheetlinks h2{flex-basis:100%;margin:0 0 2px;font:600 calc(13px * var(--fs))/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.12em;color:var(--chalk)}
+.sheetlinks a{flex:1 1 130px;display:flex;align-items:center;justify-content:center;gap:4px;text-align:center;padding:11px 10px;border-radius:8px;background:var(--blue);color:#fff;text-decoration:none;
+  font:600 calc(14px * min(var(--fs), 1.25))/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
+
 /* ---- tier switch ---- */
 .tier{display:flex;gap:6px;margin-bottom:14px}
 .tier button{
@@ -585,7 +591,15 @@ input[type=email]{
     </div>
     <div id="towers"></div>
   </section>
-  <section id="pane-workout"></section>
+  <section>
+    <!-- Quick access to the source sheets. Static, so the workout render never wipes it. -->
+    <div class="sheetlinks">
+      <h2>Workout Programming</h2>
+      <a href="https://docs.google.com/spreadsheets/d/156YWMbSQCeWdtu4_NY-kxvrueLfGzn3Jsv9FlHVKtu8/edit?gid=1484526139#gid=1484526139" target="_blank" rel="noopener">Programming <span aria-hidden="true">↗</span></a>
+      <a href="https://docs.google.com/spreadsheets/d/1Bp7EJlnth2Q3pRQn0EEH9ftFNb2S_ir-NDXDxVtKZqs/edit?gid=1974776878#gid=1974776878" target="_blank" rel="noopener">Curriculum Control <span aria-hidden="true">↗</span></a>
+    </div>
+    <div id="pane-workout"></div>
+  </section>
   <section id="pane-schedule"></section>
   <section id="pane-members"></section>
   <section id="pane-news"></section>
