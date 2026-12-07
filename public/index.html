@@ -1675,35 +1675,48 @@ function privatesHtml() {
 const msState = { q: '', results: null, loading: false, error: '' };
 let msTimer = null, msSeq = 0;
 const packText = m => {
+  if (m.pack === undefined) return 'checking credits…';
   if (m.packError) return 'credits unavailable';
   const p = m.pack;
   if (!p || p.left == null) return 'no private lesson credits';
   return `${p.left} private${p.left === 1 ? '' : 's'} left${p.label ? ' · ' + p.label : ''}${p.expires ? ' · exp ' + shortDate(p.expires) : ''}`;
 };
 function msResultsHtml(st, withBook) {
-  if (st.loading) return '<p class="ms-note">Searching Mariana Tek…</p>';
   if (st.error) return `<p class="ms-note">${esc(st.error)}</p>`;
   if (!st.results) return '';
-  if (!st.results.length) return `<p class="ms-note">No member matches "${esc(st.q)}".</p>`;
-  return st.results.map(m => `<div class="ms-row ${st.picked === m.cid ? 'on' : ''}" data-mcid="${esc(m.cid)}">
+  const s0 = st.status;
+  const loadingNote = s0 && !s0.ready ? `<p class="ms-note">Still loading the member list from Mariana Tek (${s0.loaded}${s0.total ? ' of ' + s0.total : ''})… results will fill in.</p>` : '';
+  if (!st.results.length) return loadingNote || `<p class="ms-note">No member matches "${esc(st.q)}".</p>`;
+  return loadingNote + st.results.map(m => `<div class="ms-row ${st.picked === m.cid ? 'on' : ''}" data-mcid="${esc(m.cid)}">
       <div><b>${esc(m.name)}</b><div class="when">${esc(m.email)}</div>
-        <div class="when" style="font-style:normal;color:${m.pack && m.pack.left > 0 ? 'var(--white)' : 'var(--warn)'}">${esc(packText(m))}</div></div>
-      ${withBook ? `<button data-msbook="${esc(m.cid)}">Book</button>` : ''}</div>`).join('');
+        <div class="when" style="font-style:normal;color:${m.pack === undefined ? 'var(--chalk)' : m.pack && m.pack.left > 0 ? 'var(--white)' : 'var(--warn)'}">${esc(packText(m))}</div></div>
+      ${withBook ? `<button data-msbook="${esc(m.cid)}">Book</button>` : ''}</div>`).join('')
+    + (st.more ? `<p class="ms-note">${st.more} more: keep typing to narrow it down.</p>` : '');
 }
 function msSearch(st, q, paint) {
   st.q = q; clearTimeout(msTimer);
-  if (q.trim().length < 2) { st.results = null; st.loading = false; st.error = ''; return paint(); }
-  st.loading = true; paint();
+  if (!q.trim()) { st.results = null; st.loading = false; st.error = ''; st.status = null; return paint(); }
   const seq = ++msSeq;
   msTimer = setTimeout(async () => {
     try {
       const r = await fetch(`/api/members/search?email=${encodeURIComponent(me.email)}&q=${encodeURIComponent(q.trim())}`);
       const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
       if (seq !== msSeq) return;
-      st.results = d.results || []; st.error = '';
-    } catch (e) { if (seq !== msSeq) return; st.results = null; st.error = e.message; }
-    st.loading = false; paint();
-  }, 350);
+      // Keep credits already fetched for people still on the list.
+      const had = new Map((st.results || []).map(m => [m.cid, m]));
+      st.results = (d.results || []).map(m => had.has(m.cid) && had.get(m.cid).pack !== undefined
+        ? { ...m, pack: had.get(m.cid).pack, packError: had.get(m.cid).packError } : m);
+      st.more = d.more || 0; st.status = d.status || null; st.error = ''; st.loading = false;
+      paint();
+      const need = st.results.filter(m => m.pack === undefined).map(m => m.cid);
+      if (!need.length) return;
+      const pr = await fetch(`/api/members/packs?email=${encodeURIComponent(me.email)}&cids=${encodeURIComponent(need.join(','))}`);
+      const pd = await pr.json().catch(() => ({}));
+      if (seq !== msSeq || !pd.packs) return;
+      st.results.forEach(m => { const p = pd.packs[m.cid]; if (p) { m.pack = p.pack; m.packError = p.packError; } });
+      paint();
+    } catch (e) { if (seq !== msSeq) return; st.results = null; st.error = e.message; st.loading = false; paint(); }
+  }, 200);
 }
 $('#pane-members').addEventListener('input', e => {
   if (e.target.id !== 'ms-q') return;
