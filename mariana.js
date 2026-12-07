@@ -590,7 +590,8 @@ async function probe(date) {
  * carries a count, that wins; otherwise each member's reservation history is
  * counted once and cached, since it only moves by one a day.
  */
-const MILESTONES = (process.env.MILESTONES || '25,50,100,200,300,400,500')
+// 5 = Blue Screen card, 50 = Black Screen card; 25/100/200/300 = The G stickers.
+const MILESTONES = (process.env.MILESTONES || '5,25,50,100,200,300,400,500')
   .split(',').map(Number).filter(n => n > 0).sort((a, b) => a - b);
 const COUNT_TTL = 6 * 60 * 60 * 1000;
 const counts = new Map();   // uid -> { n, at }
