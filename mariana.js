@@ -1934,7 +1934,11 @@ async function pushAvailability({ pid, ptype = 'employee', hours }) {
   for (const method of methods) {
     for (const sh of shapes) {
       try {
-        await appt(path, {}, { method, body: sh.body, contentType: sh.contentType });
+        // The provider goes on the URL too: with it only in the body,
+        // live Mariana Tek still answered "Both provider_id and
+        // provider_type are required" (the same pair its GET takes as query).
+        await appt(path, { provider_id: body.provider_id, provider_type: body.provider_type },
+                   { method, body: sh.body, contentType: sh.contentType });
       } catch (e) {
         tried.push(`${method} ${sh.label}: ${e.status || ''} ${e.message.replace(/^Mariana Tek \d+ on [^:]+: ?/, '').slice(0, 160)}`);
         if (e.status === 405) break;          // method not allowed: next method
