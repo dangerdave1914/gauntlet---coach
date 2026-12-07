@@ -1653,5 +1653,49 @@ async function probeClock(staff, same) {
 }
 
 const uidForToken = cid => tokens.get(String(cid || '')) || null;
-module.exports = { enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------------------- can the app write credits? */
+
+/**
+ * Read-only. Asks Mariana Tek which methods the key may use on credit
+ * transactions and appointment bookings (HTTP OPTIONS changes nothing), and
+ * lists the field names and enum values those records carry, so deducting a
+ * real credit can be built on what this account actually allows instead of
+ * a guess. Never includes names, emails or member ids.
+ */
+async function probeCredits() {
+  const opt = async (url, accept = 'application/vnd.api+json') => {
+    try {
+      const r = await fetch(url, { method: 'OPTIONS', headers: { Authorization: `Bearer ${KEY}`, Accept: accept },
+                                   signal: AbortSignal.timeout(15000) });
+      const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {}
+      return { status: r.status, allow: r.headers.get('allow'),
+               actions: j && j.actions ? Object.fromEntries(Object.entries(j.actions).map(([m, f]) => [m, Object.keys(f || {})])) : null,
+               note: !j ? text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) : undefined };
+    } catch (e) { return { error: e.message }; }
+  };
+  const out = {};
+  out.creditTransactions = await opt(`${BASE}/credit_transactions`);
+  try {
+    const { data } = await getAll(CREDITS_PATH, { page_size: 50 });
+    const vals = k => [...new Set(data.map(t => (t.attributes || {})[k]).filter(v => v != null))].slice(0, 15);
+    out.creditTransactions.sampleCount = data.length;
+    out.creditTransactions.fields = [...new Set(data.flatMap(t => Object.keys(t.attributes || {})))];
+    out.creditTransactions.relationships = [...new Set(data.flatMap(t => Object.keys(t.relationships || {})))];
+    out.creditTransactions.origination_type = vals('origination_type');
+    out.creditTransactions.transaction_type = vals('transaction_type');
+    out.creditTransactions.credit_names = vals('credit_name');
+    const one = data[0] && data[0].id;
+    if (one) out.creditTransactionOne = await opt(`${BASE}/credit_transactions/${encodeURIComponent(one)}`);
+  } catch (e) { out.creditTransactions.listError = e.message; }
+  out.paymentOptions = await opt(`${BASE}/payment_options`);
+  try {
+    const b = (lastBookings || [])[0];
+    out.bookingStatuses = [...new Set((lastBookings || []).map(x => x.status).filter(Boolean))];
+    out.bookingFields = b ? Object.keys(b) : [];
+    if (b && b.id != null) out.bookingOne = await opt(`${BASE}/appointments/bookings/${encodeURIComponent(b.id)}`, 'application/json');
+  } catch (e) { out.bookingError = e.message; }
+  return out;
+}
+
+module.exports = { probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };

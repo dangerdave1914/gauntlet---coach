@@ -1231,6 +1231,20 @@ app.get('/api/week', async (req, res) => {
 
     const mondayIsoStr = new Date(monday.getTime() - monday.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
     const live = await liveDays(mondayIsoStr, addDays(mondayIsoStr, 6), { fresh: req.query.fresh === '1' });
+    // Privates from Mariana Tek Appointments: your own, or everyone's for a
+    // scheduler. Client names only go to registered staff.
+    const email = String(req.query.email || '').toLowerCase().trim();
+    const me = email && (cache.staff || []).find(s => s.email === email);
+    let lessons = [];
+    if (me && mariana.enabled()) {
+      try {
+        const all = SCHEDULERS.includes(email) || CONFIRMERS.includes(email);
+        const d = await mariana.privates({ today: gymToday() });
+        lessons = (d.lessons || []).filter(l => all || l.coaches.some(n => sameCoach(n, me.name)))
+          .map(l => ({ date: l.date, time: l.time, mins: l.mins, endTime: l.endTime, client: l.client,
+                       coach: l.coaches.join(', '), mine: l.coaches.some(n => sameCoach(n, me.name)) }));
+      } catch (e) { console.error('week privates:', e.message); }
+    }
     const days = [];
     for (let i = 0; i < 7; i++) {
       const d = new Date(monday);
@@ -1240,6 +1254,7 @@ app.get('/api/week', async (req, res) => {
         date, day: DAYS[d.getDay()], label: d.getDate(),
         slots: live.days[date] || scheduleFor(date),
         events: (cache.events || []).filter(e => e.date === date && !/^closed$/i.test(e.kind)),
+        privates: lessons.filter(l => l.date === date),
       });
     }
     res.json({ start: days[0].date, end: days[6].date, days, staff: (cache.staff || []).map(s => s.name),
@@ -1936,6 +1951,15 @@ app.get('/api/clock/probe', async (req, res) => {
 });
 
 /** Field names only, for wiring up against the live API. Schedulers only. */
+/** Read-only: what Mariana Tek lets this key do with credits and bookings. */
+app.get('/api/privates/credit-probe', async (req, res) => {
+  const email = String(req.query.email || '').toLowerCase().trim();
+  await warm();
+  if (!(cache.staff || []).some(s => s.email === email)) return res.status(403).json({ error: 'Staff only.' });
+  if (!mariana.enabled()) return res.json({ enabled: false });
+  res.json(await mariana.probeCredits());
+});
+
 app.get('/api/members/probe', async (req, res) => {
   const email = String(req.query.email || '').toLowerCase().trim();
   if (!SCHEDULERS.includes(email) && !CONFIRMERS.includes(email)) return res.status(403).json({ error: 'forbidden' });
