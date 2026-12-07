@@ -464,15 +464,19 @@ button.wk-card:active{filter:brightness(1.3)}
 .ms-note{color:var(--chalk);font-size:calc(13px * var(--fs));margin:4px 2px}
 .phours-btn{display:block;width:100%;margin:-4px 0 12px;padding:9px;border-radius:9px;border:1px solid #36C48C;background:rgba(54,196,140,.12);color:#36C48C;
   font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;cursor:pointer}
-.ph-days{display:flex;flex-direction:column;gap:8px}
-.ph-day{display:grid;grid-template-columns:34px minmax(0,1fr) 32px;align-items:start;gap:6px;padding:8px 0;border-top:1px solid var(--line)}
-.ph-day b{padding-top:7px;font-size:calc(13px * var(--fs))}
-.ph-ranges{display:flex;flex-direction:column;gap:6px}
-.ph-range{display:flex;align-items:center;gap:4px;min-width:0}
-.ph-range input{flex:1 1 0;width:0;min-width:0;margin:0;padding:6px 4px;font-size:calc(13px * var(--fs))}
-.ph-none{color:var(--chalk);padding-top:7px;font-size:calc(13px * var(--fs))}
-.ph-x,.ph-add{width:32px;height:32px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--chalk);font-size:18px;line-height:1;cursor:pointer}
-.ph-add{color:#36C48C;border-color:#36C48C}
+.ph-coach{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--white);font:inherit;font-size:calc(14px * var(--fs));margin:4px 0 2px}
+.ph-grid{display:grid;grid-template-columns:40px repeat(6,minmax(0,1fr));column-gap:3px;margin-top:6px;user-select:none;-webkit-user-select:none}
+.ph-h{position:sticky;top:0;z-index:1;background:var(--ink);text-align:center;padding:6px 0;font:600 12px/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--chalk)}
+.ph-t{font-size:11px;line-height:1;color:var(--chalk);text-align:right;padding-right:6px;transform:translateY(-5px);height:22px}
+.ph-c{height:22px;border:0;margin:0;padding:0;background:var(--card);border-top:1px solid var(--line);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ph-c.half{border-top:1px dashed var(--line)}
+.ph-c.on{background:#36C48C;border-top-color:#36C48C}
+.ph-c.on.top{border-radius:6px 6px 0 0}
+.ph-c.on.bot{border-radius:0 0 6px 6px}
+.ph-c.on.top.bot{border-radius:6px}
+.ph-sum{margin-top:12px;font-size:13px;line-height:1.6;color:var(--white)}
+.ph-sum b{display:inline-block;width:34px;color:var(--chalk);font-weight:600}
+.ph-tot{margin-top:4px;color:#36C48C;font-weight:600}
 .ph-other{font-size:calc(12px * var(--fs));color:var(--chalk);margin:4px 0}
 .ph-other b{color:var(--white);margin-right:6px}
 .slot.jumped{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue)}
@@ -2242,25 +2246,61 @@ function pickHoursCoach(email) {
   ph.fromChart = !saved && email === me.email && !!ph.data.suggested;
   paintHours();
 }
+/* The hours editor is a week grid: Mon-Sat columns, half-hour rows from
+ * opening (5:00 AM) to 8:00 PM, stretched if saved hours run past either
+ * end. Tap a slot to switch it on or off; the draft stays a list of ranges,
+ * so the sheet and Mariana Tek see the same thing as before. Sunday isn't
+ * on the grid, and any saved Sunday hours are kept as they are. */
+const PH_GRID_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const PH_STEP = 30;
+const phMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const phHM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function phSlots() {                       // draft ranges -> Set of "Day|minute"
+  const on = new Set();
+  for (const day of PH_GRID_DAYS) for (const r of ph.draft[day] || []) {
+    for (let m = Math.floor(phMin(r.start) / PH_STEP) * PH_STEP; m < phMin(r.end); m += PH_STEP) on.add(`${day}|${m}`);
+  }
+  return on;
+}
+function phFromSlots(on) {                 // Set -> draft ranges (Sunday untouched)
+  for (const day of PH_GRID_DAYS) {
+    const ms = [...on].filter(k => k.startsWith(day + '|')).map(k => Number(k.split('|')[1])).sort((x, y) => x - y);
+    const ranges = [];
+    for (const m of ms) {
+      const last = ranges[ranges.length - 1];
+      if (last && last[1] === m) last[1] = m + PH_STEP; else ranges.push([m, m + PH_STEP]);
+    }
+    if (ranges.length) ph.draft[day] = ranges.map(([x, y]) => ({ start: phHM(x), end: phHM(y) }));
+    else delete ph.draft[day];
+  }
+}
+const phLabel = m => { const h = Math.floor(m / 60), mm = m % 60; return `${(h % 12) || 12}${mm ? ':' + String(mm).padStart(2, '0') : ''}${h < 12 ? 'a' : 'p'}`; };
+
 function paintHours() {
   const d = ph.data;
   const saved = d.hours.find(h => h.email === ph.coach);
   const others = d.all ? d.hours.filter(h => h.email !== ph.coach && Object.keys(h.hours).length) : [];
+  const on = phSlots();
+  let first = 5 * 60, last = 20 * 60;
+  for (const k of on) { const m = Number(k.split('|')[1]); first = Math.min(first, m); last = Math.max(last, m + PH_STEP); }
+  const rows = [];
+  for (let m = first; m < last; m += PH_STEP) rows.push(m);
+  const summary = PH_DAYS.filter(x => ph.draft[x]).map(x => `<b>${x}</b> ${ph.draft[x].map(r => phLabel(phMin(r.start)) + '–' + phLabel(phMin(r.end))).join(', ')}`).join('<br>');
+  const hrs = Object.values(ph.draft).flat().reduce((n, r) => n + phMin(r.end) - phMin(r.start), 0) / 60;
   $('#sheet').innerHTML = `
     <h2>Private lesson hours</h2>
-    ${d.all ? `<select id="ph-coach">${d.coaches.map(c => `<option value="${esc(c.email)}" ${c.email === ph.coach ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
+    ${d.all ? `<select id="ph-coach" class="ph-coach">${d.coaches.map(c => `<option value="${esc(c.email)}" ${c.email === ph.coach ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}
     <p class="sub">${ph.fromChart ? 'Filled in from your printed chart. Check it and Save.'
-      : saved ? `Last set by ${esc(saved.by)} · ${esc(saved.at)}` : 'Set the times you take private lessons each week.'}</p>
-    <div class="ph-days">${PH_DAYS.map(day => `<div class="ph-day">
-        <b>${day}</b>
-        <div class="ph-ranges">${(ph.draft[day] || []).map((r, i) => `<span class="ph-range">
-            <input type="time" step="900" data-day="${day}" data-i="${i}" data-k="start" value="${esc(r.start)}">
-            <span>–</span>
-            <input type="time" step="900" data-day="${day}" data-i="${i}" data-k="end" value="${esc(r.end)}">
-            <button class="ph-x" data-day="${day}" data-i="${i}" aria-label="Remove">×</button></span>`).join('')
-          || '<span class="ph-none">None</span>'}</div>
-        <button class="ph-add" data-day="${day}" aria-label="Add a time on ${day}">+</button>
-      </div>`).join('')}</div>
+      : saved ? `Last set by ${esc(saved.by)} · ${esc(saved.at)}` : 'Tap the half hours you take private lessons.'}</p>
+    <div class="ph-grid" role="grid" aria-label="Weekly private lesson hours">
+      <div class="ph-h"></div>${PH_GRID_DAYS.map(x => `<div class="ph-h">${x}</div>`).join('')}
+      ${rows.map(m => `<div class="ph-t ${m % 60 ? 'half' : ''}">${m % 60 ? '' : phLabel(m)}</div>${PH_GRID_DAYS.map(day => {
+        const k = `${day}|${m}`, isOn = on.has(k), prev = on.has(`${day}|${m - PH_STEP}`), next = on.has(`${day}|${m + PH_STEP}`);
+        return `<button class="ph-c ${isOn ? 'on' : ''} ${isOn && !prev ? 'top' : ''} ${isOn && !next ? 'bot' : ''} ${m % 60 ? 'half' : ''}"
+          data-k="${k}" aria-pressed="${isOn}" aria-label="${day} ${phLabel(m)}"></button>`;
+      }).join('')}`).join('')}
+    </div>
+    <div class="ph-sum">${summary || 'No hours set.'}${hrs ? `<div class="ph-tot">${hrs % 1 ? hrs.toFixed(1) : hrs} hours a week</div>` : ''}</div>
     ${others.length ? `<p class="sub" style="margin-top:14px">Other coaches</p>${others.map(h => `<div class="ph-other"><b>${esc(h.coach)}</b>
       ${PH_DAYS.filter(x => h.hours[x]).map(x => `${x} ${h.hours[x].map(r => fmtHM(r.start) + '–' + fmtHM(r.end)).join(', ')}`).join(' · ')}</div>`).join('')}` : ''}
     <footer style="position:static;padding:0;gap:8px;background:none;margin-top:12px">
@@ -2270,17 +2310,14 @@ function paintHours() {
   if ($('#ph-coach')) $('#ph-coach').onchange = e => pickHoursCoach(e.target.value);
   $('#ph-save').onclick = saveHours;
 }
-$('#sheet').addEventListener('input', e => {
-  const t = e.target.closest('.ph-range input'); if (!t) return;
-  ph.draft[t.dataset.day][Number(t.dataset.i)][t.dataset.k] = t.value;
-});
 $('#sheet').addEventListener('click', e => {
-  const add = e.target.closest('.ph-add'), x = e.target.closest('.ph-x');
-  if (add) { const list = ph.draft[add.dataset.day] = ph.draft[add.dataset.day] || [];
-    const last = list[list.length - 1]; const s0 = last ? last.end : '10:00';
-    const [h, m] = s0.split(':').map(Number); const e0 = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    list.push({ start: s0, end: e0 }); ph.fromChart = false; paintHours(); }
-  if (x) { ph.draft[x.dataset.day].splice(Number(x.dataset.i), 1); if (!ph.draft[x.dataset.day].length) delete ph.draft[x.dataset.day]; paintHours(); }
+  const c = e.target.closest('.ph-c'); if (!c) return;
+  const on = phSlots();
+  on.has(c.dataset.k) ? on.delete(c.dataset.k) : on.add(c.dataset.k);
+  phFromSlots(on); ph.fromChart = false;
+  const sc = $('#dlg').scrollTop, gs = $('.ph-grid') && $('.ph-grid').scrollTop;
+  paintHours();
+  $('#dlg').scrollTop = sc;
 });
 async function saveHours() {
   for (const day of PH_DAYS) for (const r of ph.draft[day] || []) {
