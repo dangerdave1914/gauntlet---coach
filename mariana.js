@@ -1830,5 +1830,81 @@ async function searchMembers(q) {
   return out.map(({ uid, ...m }) => m);
 }
 
-module.exports = { searchMembers, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------- push private hours as availability */
+
+/**
+ * Mariana Tek keeps a coach's appointment availability as ONE record per
+ * provider: { provider_id, provider_type, location_id, timezone,
+ * is_available, availability: [{ day_of_week, start_time "HH:MM",
+ * duration seconds }] } (seen live: day_of_week 1-5 for Mon-Fri).
+ * Saving private hours replaces that list. Every write is re-read and
+ * compared, so a body Mariana Tek silently ignores is caught instead of
+ * reported as done; the previous list is returned so it can be put back.
+ * Sunday is left out: whether Mariana Tek counts it as 0 or 7 hasn't been
+ * seen yet.
+ */
+const AV_DOW = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+const AV_PATH = '/appointments/availabilities';
+const avKey = list => JSON.stringify([...(list || [])].map(a => [Number(a.day_of_week), String(a.start_time).slice(0, 5), Number(a.duration)])
+  .sort((x, y) => x[0] - y[0] || x[1].localeCompare(y[1])));
+
+async function readAvailability(pid, ptype) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+  const list = listOfAppt(await appt(AV_PATH, { provider_id: pid, provider_type: ptype,
+    start_date: utcZ(today, '00:00:00'), end_date: utcZ(addDaysIso(today, 14), '23:59:59'), per_page: 25 }));
+  return list.filter(a => String(a.provider_id) === String(pid));
+}
+
+async function pushAvailability({ pid, ptype = 'employee', hours }) {
+  if (!pid) throw new Error('This coach isn\'t set up on the private-lesson service in Mariana Tek.');
+  const want = [];
+  const skipped = [];
+  for (const [day, ranges] of Object.entries(hours || {})) {
+    if (!AV_DOW[day]) { skipped.push(day); continue; }
+    for (const r of ranges) {
+      const [sh, sm] = r.start.split(':').map(Number), [eh, em] = r.end.split(':').map(Number);
+      want.push({ day_of_week: AV_DOW[day], start_time: r.start, duration: ((eh * 60 + em) - (sh * 60 + sm)) * 60 });
+    }
+  }
+  const before = await readAvailability(pid, ptype);
+  const rec = before[0] || null;
+  const previous = rec ? rec.availability || [] : null;
+  if (rec && avKey(previous) === avKey(want) && rec.is_available !== false) {
+    return { ok: true, unchanged: true, id: String(rec.id), slots: want.length, skipped };
+  }
+  const body = rec
+    ? { availability: want, is_available: true }
+    : { provider_id: String(pid), provider_type: ptype, location_id: LOCATION, timezone: TZ, is_available: true, availability: want };
+  const shapes = [
+    { label: 'jsonapi+data', contentType: 'application/vnd.api+json', body: { data: body } },
+    { label: 'jsonapi', contentType: 'application/vnd.api+json', body },
+  ];
+  const methods = rec ? ['PATCH', 'PUT'] : ['POST'];
+  const path = rec ? `${AV_PATH}/${encodeURIComponent(rec.id)}` : AV_PATH;
+  const tried = [];
+  for (const method of methods) {
+    for (const sh of shapes) {
+      try {
+        await appt(path, {}, { method, body: sh.body, contentType: sh.contentType });
+      } catch (e) {
+        tried.push(`${method} ${sh.label}: ${e.status || ''} ${e.message.replace(/^Mariana Tek \d+ on [^:]+: ?/, '').slice(0, 160)}`);
+        if (e.status === 405) break;          // method not allowed: next method
+        continue;
+      }
+      const after = await readAvailability(pid, ptype);
+      const now = after.find(a => !rec || String(a.id) === String(rec.id)) || after[0];
+      if (now && avKey(now.availability) === avKey(want)) {
+        console.log(`availability ${pid}: ${method} ${sh.label} ok, ${want.length} slots`);
+        return { ok: true, id: String(now.id), slots: want.length, previous, skipped, via: `${method} ${sh.label}` };
+      }
+      tried.push(`${method} ${sh.label}: accepted but Mariana Tek still shows the old hours`);
+    }
+  }
+  console.log(`availability ${pid}: failed`, tried);
+  const err = new Error('Mariana Tek didn\'t take the new hours: ' + tried.join(' | '));
+  err.tried = tried; err.previous = previous;
+  throw err;
+}
+
+module.exports = { pushAvailability, searchMembers, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };

@@ -1676,7 +1676,19 @@ app.post('/api/private-hours', async (req, res) => {
       await appendRow(CURRICULUM, HOURS_TAB, row);
     }
     console.log(`private hours for ${coach.name} set by ${me.name}: ${row[2]}`);
-    res.json({ ok: true, hours });
+    // Then make them the coach's appointment availability in Mariana Tek.
+    // The sheet is already saved; a Mariana Tek failure is reported, not fatal.
+    let mt = null;
+    if (mariana.enabled()) {
+      try {
+        const coaches = await mariana.privateCoaches(gymToday());
+        const pid = mariana.coachIdFor(coach.name, coaches, sameCoach);
+        const ptype = ((coaches.find(c => String(c.pid) === String(pid)) || {}).type) || 'employee';
+        mt = await mariana.pushAvailability({ pid, ptype, hours });
+        if (mt.previous) console.log(`availability ${coach.name} previous:`, JSON.stringify(mt.previous));
+      } catch (e) { mt = { ok: false, error: e.message }; console.error('push availability:', e.message); }
+    }
+    res.json({ ok: true, hours, mt });
   } catch (e) { console.error('save private hours:', e.message); res.status(424).json({ error: e.message }); }
 });
 
