@@ -1917,14 +1917,18 @@ async function pushAvailability({ pid, ptype = 'employee', hours }) {
   if (rec && avKey(previous) === avKey(want) && rec.is_available !== false) {
     return { ok: true, unchanged: true, id: String(rec.id), slots: want.length, skipped };
   }
-  const body = rec
-    ? { availability: want, is_available: true }
-    : { provider_id: String(pid), provider_type: ptype, location_id: LOCATION, timezone: TZ, is_available: true, availability: want };
+  // Mariana Tek wants the provider on every write, PATCH included (live:
+  // "Both provider_id and provider_type are required"). Everything else on
+  // the existing record is sent back as it was.
+  const keep = rec ? Object.fromEntries(Object.entries(rec).filter(([k]) =>
+    ['location_id', 'timezone', 'skip_non_availability_validation'].includes(k))) : {};
+  const body = { provider_id: String(pid), provider_type: (rec && rec.provider_type) || ptype,
+    location_id: LOCATION, timezone: TZ, ...keep, is_available: true, availability: want };
   const shapes = [
     { label: 'jsonapi+data', contentType: 'application/vnd.api+json', body: { data: body } },
     { label: 'jsonapi', contentType: 'application/vnd.api+json', body },
   ];
-  const methods = rec ? ['PATCH', 'PUT'] : ['POST'];
+  const methods = rec ? ['PATCH'] : ['POST'];   // PUT: 403 for this key
   const path = rec ? `${AV_PATH}/${encodeURIComponent(rec.id)}` : AV_PATH;
   const tried = [];
   for (const method of methods) {
