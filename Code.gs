@@ -78,11 +78,17 @@ function doPost(e) {
  * Health check you can hit in a browser. Reports which build is live, so a
  * stale deployment is visible in one glance instead of being guessed at.
  */
-const BUILD = 'build-4';
+const BUILD = 'build-5';
 
 function doGet() {
+  // Names the curriculum sheet it's actually reading, so a stale deployment
+  // still pointed at an old Master Control shows up in one glance.
+  let curriculum;
+  try { curriculum = SpreadsheetApp.openById(SHEETS.curriculum).getName().trim(); }
+  catch (err) { curriculum = 'UNREADABLE (' + SHEETS.curriculum + ')'; }
   return ContentService.createTextOutput(
-    'gauntlet bridge ok — ' + BUILD + ' — actions: tabs, grid, update, append, delete');
+    'gauntlet bridge ok — ' + BUILD + ' — curriculum: ' + curriculum +
+    ' — actions: tabs, grid, update, append, delete');
 }
 
 function tabs(id) {
