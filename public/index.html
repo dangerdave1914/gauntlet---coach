@@ -330,6 +330,12 @@ input[type=text],input[type=date]{
 .mile:last-child{border-bottom:0}
 .mile b{font:600 calc(16px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.03em}
 .mile .m{font:700 calc(18px * var(--fs)) 'Barlow Condensed',sans-serif;color:#E3B341}
+.rw{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:30px;padding:0 8px;border-radius:7px;font:700 calc(17px * var(--fs))/1 'Barlow Condensed',sans-serif;letter-spacing:.02em}
+.rw.sm{min-width:30px;height:20px;padding:0 5px;border-radius:5px;font-size:12px;margin-right:5px}
+.rwrow{border-left:4px solid var(--rw);padding-left:10px}
+.rwlabel{font:600 calc(11px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk);margin-top:1px}
+.rwlegend{display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0 8px;font-size:calc(11px * var(--fs));color:var(--chalk)}
+.rwkey{display:inline-flex;align-items:center}
 .mile .when{font-size:calc(12px * var(--fs));color:var(--chalk)}
 .miles{border:1px solid #E3B341;border-radius:12px;padding:4px 12px;margin-bottom:14px;background:var(--card)}
 .slot.open{border-color:var(--warn)}
@@ -1548,6 +1554,21 @@ async function loadMilestones(fresh) {
   const box = $('#miles'); if (box) box.outerHTML = milesHtml();
 }
 
+/* What each milestone earns, colored like the physical card or sticker the
+ * desk hands out: the two curriculum cards (Blue Screen at 5, Black Screen
+ * at 50) and The G Training Club stickers (25, 100, 200, 300). */
+const REWARDS = {
+  5:   { label: 'Blue Screen card',  bg: '#3640D8', fg: '#fff' },
+  25:  { label: '25 sticker',        bg: '#2F7FD8', fg: '#fff' },
+  50:  { label: 'Black Screen card', bg: '#0B0D12', fg: '#fff', ring: '#E8ECF2' },
+  100: { label: '100 sticker',       bg: '#1E9BE8', fg: '#fff' },
+  200: { label: '200 sticker',       bg: '#3446C4', fg: '#fff' },
+  300: { label: '300 sticker',       bg: '#16AFAA', fg: '#fff' },
+};
+const rewardFor = n => REWARDS[n] || { label: `${n} classes`, bg: '#E3B341', fg: '#0B1F3A' };
+const rewardChip = (n, small) => { const r = rewardFor(n);
+  return `<span class="rw ${small ? 'sm' : ''}" style="background:${r.bg};color:${r.fg};${r.ring ? `box-shadow:inset 0 0 0 1.5px ${r.ring}` : ''}">${n}</span>`; };
+
 function milesHtml() {
   const m = members.miles;
   if (!m) return '<div id="miles" class="miles"><p class="empty">Checking milestones…</p></div>';
@@ -1557,10 +1578,15 @@ function milesHtml() {
     const when = p.on
       ? `${esc(new Date(p.on.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))} · ${esc(p.on.time)}${p.on.klass ? ' · ' + esc(p.on.klass) : ''}`
       : `${p.toGo} to go · not booked that far yet`;
-    return `<div class="mile"><div><b>${esc(p.name)}</b><div class="when">${when}</div></div>
-      <div style="text-align:right"><span class="m">${p.milestone}</span><div class="when">at ${p.classes}</div></div></div>`;
+    const r = rewardFor(p.milestone);
+    return `<div class="mile rwrow" style="--rw:${r.bg}"><div><b>${esc(p.name)}</b>
+        <div class="rwlabel">${esc(r.label)}</div><div class="when">${when}</div></div>
+      <div style="text-align:right">${rewardChip(p.milestone)}<div class="when">at ${p.classes}</div></div></div>`;
   }).join('');
+  const legend = (m.milestones || []).filter(n => REWARDS[n]).map(n =>
+    `<span class="rwkey">${rewardChip(n, true)}${esc(rewardFor(n).label.replace(/^\d+ /, ''))}</span>`).join('');
   return `<div id="miles" class="miles"><h2 class="sec" style="margin:8px 0 2px">Milestones coming up · next ${m.days} days</h2>
+    ${legend ? `<div class="rwlegend">${legend}</div>` : ''}
     ${rows || '<p class="empty" style="margin:6px 0 8px">Nobody hits a milestone in the next two weeks.</p>'}</div>`;
 }
 
