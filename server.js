@@ -1982,6 +1982,16 @@ app.get('/api/privates/credit-probe', async (req, res) => {
   res.json(await mariana.probeCredits());
 });
 
+/** Dry run of a credit deduction on the OWNER's own account. Writes nothing. */
+const OWNER_EMAIL = String(process.env.OWNER_EMAIL || 'dangerdave1914@gmail.com').toLowerCase();
+app.get('/api/privates/credit-test', async (req, res) => {
+  const email = String(req.query.email || '').toLowerCase().trim();
+  if (email !== OWNER_EMAIL) return res.status(403).json({ error: 'Owner only.' });
+  if (!mariana.enabled()) return res.json({ enabled: false });
+  try { res.json(await mariana.creditTestDry(email)); }
+  catch (e) { res.status(424).json({ error: e.message }); }
+});
+
 app.get('/api/members/probe', async (req, res) => {
   const email = String(req.query.email || '').toLowerCase().trim();
   if (!SCHEDULERS.includes(email) && !CONFIRMERS.includes(email)) return res.status(403).json({ error: 'forbidden' });

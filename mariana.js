@@ -1710,5 +1710,47 @@ async function probeCredits() {
   return out;
 }
 
-module.exports = { probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------------- deduction test (dry run only) */
+
+/**
+ * Finds the Mariana Tek account for one email (exact match required) and
+ * lists its Private Lesson packages in full, plus the entry a deduction
+ * would send. Writes nothing: it's how the shape of a real deduction gets
+ * settled on the owner's own account before any member's balance is touched.
+ */
+async function creditTestDry(email) {
+  email = String(email || '').toLowerCase().trim();
+  let users = [];
+  for (const params of [{ email }, { search: email }]) {
+    try { users = (await getAll('/users', { ...params, page_size: 10 })).data || []; } catch {}
+    users = users.filter(u => String(((u.attributes || {}).email) || '').toLowerCase().trim() === email);
+    if (users.length) break;
+  }
+  if (users.length !== 1) return { ok: false, step: 'find account', found: users.length,
+    message: users.length ? 'More than one Mariana Tek account has this email.' : 'No Mariana Tek account with exactly this email.' };
+  const uid = String(users[0].id);
+  const { data } = await getAll(CREDITS_PATH, { user: uid, page_size: 100 });
+  const mine = data.filter(t => !relId(t, 'user') || String(relId(t, 'user')) === uid);
+  const priv = mine.filter(t => PRIVATE_MATCH.test(String((t.attributes || {}).credit_name || '')));
+  const packs = priv.map(t => ({ id: String(t.id), ...t.attributes,
+    creditTypeId: relId(t, 'credit') || null, parent: relId(t, 'parent_credit_transaction') || null }));
+  const target = packs.find(p => p.origination_type === 'complimentary' && !p.is_expired && (p.remaining_credits_cache || 0) > 0);
+  return {
+    ok: true, account: { id: uid, name: [users[0].attributes.first_name, users[0].attributes.last_name].filter(Boolean).join(' ') },
+    privatePacks: packs,
+    // Usage entries hang off a package via parent_credit_transaction; these
+    // show what Mariana Tek itself writes when a credit is used.
+    usageEntries: packs.filter(p => p.parent),
+    testTarget: target ? target.id : null,
+    wouldSend: target ? { data: { type: 'credit_transactions',
+      attributes: { transaction_amount: -1, note: 'Gauntlet Coach test: private lesson completed' },
+      relationships: { user: { data: { type: 'users', id: uid } },
+        credit: { data: { type: 'credits', id: target.creditTypeId } },
+        parent_credit_transaction: { data: { type: 'credit_transactions', id: target.id } } } } } : null,
+    next: target ? 'Dry run only. Nothing was written.'
+      : 'Give yourself 1 complimentary Private Lesson credit in Mariana Tek (Credits > Give Credits), then open this again.',
+  };
+}
+
+module.exports = { creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
