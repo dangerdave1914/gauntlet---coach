@@ -1912,8 +1912,15 @@ async function clockPost(url, body) {
       body: JSON.stringify({ email: me.email, ...body }) });
     const d = await r.json();
     if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    // Show the new state the moment Mariana Tek accepts it; the full card
+    // (week totals) fills in behind.
+    if (clock.data && !clock.data.error) {
+      clock.data.on = /\/in$/.test(url)
+        ? { since: new Date().toISOString(), category: body.category, note: body.note || '' } : null;
+    }
   } catch (e) { alert(e.message); }
   clock.busy = false;
+  paintClock();
   await loadClock();
   loadMyDay(iso(sched.date));
   if (sched.view === 'day' && iso(sched.date) === TODAY) renderSchedule();   // refresh slot buttons

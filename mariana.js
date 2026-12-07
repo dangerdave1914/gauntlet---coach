@@ -219,8 +219,16 @@ let schedSyncedAt = null;
 async function scheduleRange(min, max, { fresh = false } = {}) {
   const dates = [];
   for (let d = min; d <= max; d = addDaysIso(d, 1)) dates.push(d);
-  const stale = dates.some(d => { const h = schedCache.get(d); return fresh || !h || Date.now() - h.at > SCHED_TTL; });
-  if (stale) {
+  const missing = fresh || dates.some(d => !schedCache.get(d));
+  const old = !missing && dates.some(d => Date.now() - schedCache.get(d).at > SCHED_TTL);
+  if (old) {   // have every day: answer now, refresh behind
+    sessionsRange(min, max).then(list => {
+      const at = Date.now();
+      for (const d of dates) schedCache.set(d, { at, list: list.filter(x => x.date === d) });
+      schedSyncedAt = new Date(at).toISOString();
+    }).catch(e => console.error('schedule refresh:', e.message));
+  }
+  if (missing) {
     const list = await sessionsRange(min, max);
     const at = Date.now();
     for (const d of dates) schedCache.set(d, { at, list: list.filter(x => x.date === d) });
@@ -936,8 +944,21 @@ async function pool(items, fn, n = 4) {
 
 let lastBookings = [];   // kept as a format template for creating bookings
 
+let privLoading = null;
+/** Cached privates are served at once; a stale copy reloads in the background
+ *  (it's ~180 days of appointments plus name lookups, several seconds). */
 async function privates({ fresh = false, today } = {}) {
-  if (!fresh && privCache && Date.now() - privCache.at < PRIV_TTL) return privCache.value;
+  if (!fresh && privCache) {
+    if (Date.now() - privCache.at >= PRIV_TTL && !privLoading) {
+      privLoading = loadPrivates({ today }).catch(e => console.error('privates refresh:', e.message))
+        .finally(() => { privLoading = null; });
+    }
+    return privCache.value;
+  }
+  if (privLoading && !fresh) { await privLoading; if (privCache) return privCache.value; }
+  return loadPrivates({ today });
+}
+async function loadPrivates({ today } = {}) {
   today = today || new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
   // Long enough to count a whole pack's lessons for the ledger.
   const from = addDaysIso(today, -LOOKBACK_DAYS), to = addDaysIso(today, 30);
@@ -1298,7 +1319,20 @@ const shiftTypeId = s => {
 const lastPunch = new Map();   // empId -> { category, since, note } | null
 
 /** This employee's shifts that started on or after `fromIso` (gym date). */
-async function shiftsFor(empId, fromIso) {
+const shiftMemo = new Map();   // empId|from -> { at, p }
+const forgetShifts = () => shiftMemo.clear();
+/** One clock-in used to read the same timesheet four or five times (before
+ *  the punch, after it for the card, again for the day list). Reads are now
+ *  shared for 20 seconds and thrown away the moment anything is written. */
+function shiftsFor(empId, fromIso) {
+  const k = empId + '|' + fromIso, hit = shiftMemo.get(k);
+  if (hit && Date.now() - hit.at < 20 * 1000) return hit.p;
+  const p = readShifts(empId, fromIso);
+  shiftMemo.set(k, { at: Date.now(), p });
+  p.catch(() => shiftMemo.delete(k));
+  return p;
+}
+async function readShifts(empId, fromIso) {
   const { data } = await getAll(TC_PATH, {
     employee: empId, location: LOCATION, page_size: 100, ordering: '-start_datetime',
     min_start_date: fromIso,
@@ -1403,6 +1437,11 @@ function bodyShapes(attrs) {
 const goodShape = {};          // write kind -> label that worked
 const tcLog = [];              // recent refusals, for /api/clock/probe (validation text, no member data)
 async function tcWrite(kind, path, attrs, landed) {
+  forgetShifts();
+  try { return await tcWriteShapes(kind, path, attrs, landed); }
+  finally { forgetShifts(); }
+}
+async function tcWriteShapes(kind, path, attrs, landed) {
   const list = bodyShapes(attrs);
   if (goodShape[kind]) list.sort((a, b) => (b.label === goodShape[kind]) - (a.label === goodShape[kind]));
   let lastErr;
@@ -1421,6 +1460,7 @@ async function tcWrite(kind, path, attrs, landed) {
       if (e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message)) throw e;
       if (!(e.status >= 500 || e.status === 400 || e.status === 422)) throw e;   // permissions, not the format
       if (e.status >= 500 && landed) {
+        forgetShifts();   // the check has to see the timesheet as it is now
         try { if (await landed()) { console.log(`time clock ${kind}: saved despite the ${e.status}`); return { r: null, landed: true }; } } catch {}
       }
     }
@@ -1567,6 +1607,7 @@ async function logShift(staff, same, { category, date, start, end, note }) {
   const near = (a, b) => a && Math.abs(Date.parse(a) - Date.parse(b)) < 2 * 60 * 1000;
   const kept = r => { const a = (r && r.attributes) || {}; return near(shiftStart(a), startZ) && near(shiftEnd(a), endZ); };
   if (id && !kept(rec)) {
+    forgetShifts();
     // Mariana Tek took the shift but not the times: try setting them, else undo.
     try {
       const p = await appt(`${TC_PATH}/${encodeURIComponent(id)}`, {}, { method: 'PATCH',
