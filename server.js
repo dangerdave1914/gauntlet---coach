@@ -97,34 +97,54 @@ async function rpc(payload) {
   return data;
 }
 
-const tabNames = sheet => rpc({ action: 'tabs', sheet }).then(d => d.tabs);
+/** Tab lists barely change, and every loader used to ask for its own copy:
+ *  a dozen extra bridge round trips per refresh. Shared for a minute, and one
+ *  in-flight request serves everyone asking at the same time. */
+const tabMemo = {};
+function tabNames(sheet) {
+  const m = tabMemo[sheet];
+  if (m && (m.loading || Date.now() - m.at < 60 * 1000)) return m.loading || Promise.resolve(m.tabs);
+  const loading = rpc({ action: 'tabs', sheet }).then(d => {
+    tabMemo[sheet] = { tabs: d.tabs, at: Date.now() }; return d.tabs;
+  }).catch(e => { delete tabMemo[sheet]; throw e; });
+  tabMemo[sheet] = { ...(m || {}), loading };
+  return loading;
+}
 const grid = (sheet, tab) => rpc({ action: 'grid', sheet, tab }).then(d => d.values || []);
 const updateRange = (sheet, tab, range, values) => rpc({ action: 'update', sheet, tab, range, values });
-const appendRow = (sheet, tab, row, notify) => rpc({ action: 'append', sheet, tab, row, notify });
+// An append can create a tab, so the shared tab list is dropped.
+const appendRow = (sheet, tab, row, notify) => { delete tabMemo[sheet]; return rpc({ action: 'append', sheet, tab, row, notify }); };
 const deleteRow = (sheet, tab, rowIndex) => rpc({ action: 'delete', sheet, tab, rowIndex });
 
 /* ------------------------------------------------------- cache (no DB yet) */
 
 const cache = { curriculum: null, programming: null, notation: null, settings: null, at: 0 };
 const TTL_MS = 5 * 60 * 1000; // shortened from 15 — Kendall needs changes visible sooner.
-async function warm(force = false) {
-  if (!force && cache.at && Date.now() - cache.at < TTL_MS) return;
-  const settings = await loadSettings();
-  cache.settings = settings;
-  const [curr, prog, news, staff, sched, changes, notes] = await Promise.all([
-    loadCurriculum(), loadProgramming(settings), loadAnnouncements(),
-    loadStaff(), loadSchedule(), loadChanges(), loadNotes(),
-  ]);
-  cache.news = news; cache.staff = staff; cache.schedule = sched; cache.changes = changes;
-  cache.notes = notes;
-  cache.events = await loadEvents();
-  cache.curriculum = curr.towers;
-  cache.notation = curr.notation;
-  cache.weekTitle = curr.weekTitle;
-  cache.programming = prog;
-  cache.at = Date.now();
+/**
+ * Coaches never wait on a refresh. Once anything is cached, requests get it
+ * straight away and a stale cache reloads in the background; only the very
+ * first load after a restart waits. One reload runs at a time.
+ */
+let warming = null;
+function refresh() {
+  if (!warming) warming = (async () => {
+    const settings = await loadSettings();
+    const [curr, prog, news, staff, sched, changes, notes, events] = await Promise.all([
+      loadCurriculum(), loadProgramming(settings), loadAnnouncements(),
+      loadStaff(), loadSchedule(), loadChanges(), loadNotes(), loadEvents(),
+    ]);
+    Object.assign(cache, { settings, news, staff, schedule: sched, changes, notes, events,
+      curriculum: curr.towers, notation: curr.notation, weekTitle: curr.weekTitle,
+      programming: prog, at: Date.now() });
+  })().finally(() => { warming = null; });
+  return warming;
 }
-setInterval(() => warm(true).catch(e => console.error('refresh failed', e.message)), TTL_MS);
+async function warm(force = false) {
+  if (force || !cache.at) return refresh();
+  if (Date.now() - cache.at >= TTL_MS) refresh().catch(e => console.error('refresh failed', e.message));
+}
+setInterval(() => refresh().catch(e => console.error('refresh failed', e.message)), TTL_MS);
+setTimeout(() => refresh().catch(e => console.error('first load failed', e.message)), 1000);
 
 /* ------------------------------------------------------------------ staff */
 
@@ -705,6 +725,11 @@ const ARCHIVE_TTL = 30 * 60 * 1000;
 const archive = { at: 0, weeks: null };
 async function loadArchive() {
   if (archive.weeks && Date.now() - archive.at < ARCHIVE_TTL) return archive.weeks;
+  // Master Control v2 has no "Curriculum Index". Without this check every
+  // combos load waited on a bridge call that could only fail.
+  if (!(await tabNames(CURRICULUM)).includes('Curriculum Index')) {
+    archive.weeks = []; archive.at = Date.now(); return archive.weeks;
+  }
   const rows = await grid(CURRICULUM, 'Curriculum Index');
   const weeks = [];
   let cur = null, header = null;
