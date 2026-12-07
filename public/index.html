@@ -449,6 +449,10 @@ input[type=text],input[type=date]{
   background:rgba(61,139,255,.16);border-left:3px solid var(--blue);border-radius:0 6px 6px 0;
   padding:6px 7px;height:100%;
 }
+button.wk-card{display:block;width:100%;text-align:left;color:inherit;font:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
+button.wk-card:active{filter:brightness(1.3)}
+.wk-card.me{background:rgba(61,139,255,.32);box-shadow:inset 0 0 0 1px var(--blue)}
+.slot.jumped{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue)}
 .wk-card .n{display:block;font-size:calc(13px * var(--fs));font-weight:600;line-height:1.25}
 .wk-card .c{display:block;font-size:calc(11px * var(--fs));color:var(--chalk);margin-top:1px}
 .wk-card.off{opacity:.45;background:rgba(255,255,255,.06);border-left-color:var(--chalk)}
@@ -2121,6 +2125,17 @@ const viewToggle = () => `<div class="viewtog" id="viewtog">
     <button data-view="week" aria-pressed="${sched.view === 'week'}">Week</button>
   </div>`;
 
+// Tap a class on the week grid: open that day in Day view, scrolled to it,
+// with its Clock in / Log hours / swap buttons right there.
+$('#pane-schedule').addEventListener('click', e => {
+  const c = e.target.closest('button[data-go]'); if (!c) return;
+  sched.view = 'day';
+  sched.date = new Date(c.dataset.go + 'T12:00:00');
+  sched.mine = null;
+  sched.focus = { date: c.dataset.go, time: c.dataset.time || '', scrolled: false };
+  loadSchedule();
+});
+
 $('#pane-schedule').addEventListener('click', e => {
   const b = e.target.closest('#viewtog button'); if (!b) return;
   sched.view = b.dataset.view;
@@ -2166,16 +2181,18 @@ function renderWeek() {
       const slot = d.slots.find(s => s.time === t);
       const evt = d.events.find(e => e.time === t);
       let card = '';
-      if (slot) card = `<div class="wk-card ${slot.cancelled ? 'off' : ''} ${slot.request ? 'ask' : ''}">
+      const mine = slot && (slot.mine != null ? slot.mine : (me.name && slot.coach === me.name));
+      if (slot) card = `<button class="wk-card ${slot.cancelled ? 'off' : ''} ${slot.request ? 'ask' : ''} ${mine ? 'me' : ''}"
+          data-go="${esc(d.date)}" data-time="${esc(t)}" aria-label="Open ${esc(t)} ${esc(slot.klass || 'class')} on ${esc(d.date)}">
           <span class="n">${esc(slot.coach || 'Unassigned')}</span>
           ${slot.klass ? `<span class="c">${esc(slot.klass)}</span>` : ''}
           ${slot.cancelled ? `<span class="tag">${esc(slot.cancelNote)}</span>` : ''}
           ${slot.request ? '<span class="tag">needs cover</span>' : ''}
           ${slot.popUp && slot.source === 'mariana' ? '<span class="tag">pop-up</span>' : ''}
-        </div>`;
-      else if (evt) card = `<div class="wk-card evt">
+        </button>`;
+      else if (evt) card = `<button class="wk-card evt" data-go="${esc(d.date)}">
           <span class="n">${esc(evt.title)}</span>
-          ${evt.who ? `<span class="c">${esc(evt.who)}</span>` : ''}</div>`;
+          ${evt.who ? `<span class="c">${esc(evt.who)}</span>` : ''}</button>`;
       return `<div class="wk-cell ${d.date === todayIso ? 'today' : ''}">${card}</div>`;
     }).join('');
     return `<div class="wk-time">${esc(t)}</div>` + cells;
@@ -2195,7 +2212,7 @@ function renderWeek() {
       ${head}${body}
     </div></div>
     ${untimed}
-    <p class="hint">Swipe the grid sideways · switch to Day to swap or log hours${w.source === 'mariana' ? ' · from Mariana Tek' : ''}</p>`;
+    <p class="hint">Swipe the grid sideways · tap a class to open it, clock in or swap${w.source === 'mariana' ? ' · from Mariana Tek' : ''}</p>`;
 
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 7); loadWeek(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 7); loadWeek(); };
@@ -2293,6 +2310,17 @@ function renderSchedule() {
   $('#prev').onclick = () => { sched.date.setDate(sched.date.getDate() - 1); loadSchedule(); };
   $('#next').onclick = () => { sched.date.setDate(sched.date.getDate() + 1); loadSchedule(); };
   if ($('#addslot')) $('#addslot').onclick = addSlot;
+  focusSlot();
+}
+
+function focusSlot() {
+  const f = sched.focus;
+  if (!f) return;
+  if (f.date !== iso(sched.date)) { sched.focus = null; return; }
+  const el = f.time && [...document.querySelectorAll('#pane-schedule .slot')].find(x => x.dataset.time === f.time);
+  if (!el) return;
+  el.classList.add('jumped');
+  if (!f.scrolled) { f.scrolled = true; requestAnimationFrame(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' })); }
 }
 
 $('#pane-schedule').addEventListener('click', async e => {
