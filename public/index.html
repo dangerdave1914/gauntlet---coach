@@ -1078,15 +1078,13 @@ $('#big-stage').addEventListener('click', e => {
 });
 
 /* Tapping a code drops its meaning inline — no leaving for the Notation Key.
- * If that code has a reference clip, the gloss itself becomes the link:
- * it's visually marked (brighter fill, a "Watch" tag) and a second tap
- * opens the clip in a new tab. No separate play button needed. */
+ * If that code has a YouTube breakdown, the gloss becomes the link (brighter
+ * fill, a "▶ Play" tag) and tapping it opens the video. The MP4 move
+ * animations only play from the expand button. */
 $('#towers').addEventListener('click', e => {
   const node = e.target.closest('.node');
   if (node) { state.tower = Number(node.dataset.num); renderTowers(); return; }
   if (e.target.closest('#ring-big')) { openBig(); return; }
-  const go = e.target.closest('.gloss .clipgo');
-  if (go) { const i = Number(go.dataset.i); openBig(); showClip(i); return; }
   const linked = e.target.closest('.gloss.linked');
   if (linked) { window.open(linked.dataset.video, '_blank', 'noopener'); return; }
 
@@ -1097,17 +1095,15 @@ $('#towers').addEventListener('click', e => {
   if (open) open.remove();
   if (same) return;
 
+  // Play always means the move's YouTube breakdown from the Notation Key.
+  // The MP4 animations belong to the expand button only.
   const video = videoFor(b.textContent);
-  const idx = [...b.closest('.combo').querySelectorAll('.tok')].indexOf(b);
-  const lines = (() => { const t = state.data.towers.map((x, i) => ({ ...x, num: towerNum(x, i) })).find(x => x.num === state.tower); return t ? (t[state.tier] || []) : []; })();
-  const read = readLines(lines), gi = read.groups.findIndex(x => idx >= x.from && idx <= x.to);
-  const clip = gi >= 0 ? read.groups[gi].clip : null;
   const g = document.createElement('div');
-  g.className = 'gloss' + (video && !clip ? ' linked' : '');
+  g.className = 'gloss' + (video ? ' linked' : '');
   g.dataset.for = b.textContent;
   if (video) g.dataset.video = video;
   g.innerHTML = `${esc(b.textContent)} — ${esc(b.dataset.gloss)}` +
-    (clip ? `<span class="watch clipgo" data-i="${gi}">▶ Watch move</span>` : video ? '<span class="watch">▶ Watch</span>' : '');
+    (video ? '<span class="watch">▶ Play</span>' : '');
   combo.appendChild(g);
 });
 
