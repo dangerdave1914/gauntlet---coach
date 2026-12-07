@@ -1687,7 +1687,20 @@ async function probeCredits() {
     const one = data[0] && data[0].id;
     if (one) out.creditTransactionOne = await opt(`${BASE}/credit_transactions/${encodeURIComponent(one)}`);
   } catch (e) { out.creditTransactions.listError = e.message; }
+  // Does the key accept a POST at all? An EMPTY body (no user, no credit,
+  // no amount) can't create anything: a 405 means writing isn't allowed;
+  // a 400/422 lists the fields a real entry needs.
+  try {
+    const r = await post('/credit_transactions', { data: { type: 'credit_transactions', attributes: {} } });
+    const errs = r.json && Array.isArray(r.json.errors)
+      ? r.json.errors.map(e => [e.source && e.source.pointer, e.detail || e.title].filter(Boolean).join(': ')) : null;
+    out.creditWriteCheck = { status: r.status, ok: r.ok,
+      verdict: r.status === 405 ? 'POST not allowed' : r.status === 403 ? 'key lacks permission'
+        : (r.status === 400 || r.status === 422) ? 'POST allowed; see required fields' : r.ok ? 'UNEXPECTED: accepted an empty entry' : 'unclear',
+      errors: errs || (r.json ? JSON.stringify(r.json).slice(0, 400) : r.text.slice(0, 200)) };
+  } catch (e) { out.creditWriteCheck = { error: e.message }; }
   out.paymentOptions = await opt(`${BASE}/payment_options`);
+  try { await privates({ today: new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date()) }); } catch (e) { out.privatesError = e.message; }
   try {
     const b = (lastBookings || [])[0];
     out.bookingStatuses = [...new Set((lastBookings || []).map(x => x.status).filter(Boolean))];
