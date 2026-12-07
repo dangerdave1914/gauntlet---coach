@@ -1791,5 +1791,44 @@ async function availabilityCheck(pid, coaches) {
   return out;
 }
 
-module.exports = { availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------------------------------ member search */
+
+/**
+ * Finds members by name or email for booking a private, with each one's
+ * live Private Lesson credits from Mariana Tek. Which /users filter this
+ * account honours isn't documented, so a few are tried; whatever comes back
+ * is re-checked against the query here, so a filter Mariana Tek ignores
+ * can't hand back unrelated people. The browser gets opaque client tokens,
+ * never member ids.
+ */
+async function searchMembers(q) {
+  q = String(q || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const terms = q.toLowerCase().split(' ').filter(Boolean);
+  if (!terms.length || q.length < 2) return [];
+  const nameOf = u => [ (u.attributes || {}).first_name, (u.attributes || {}).last_name ].filter(Boolean).join(' ');
+  const hits = u => { const hay = (nameOf(u) + ' ' + ((u.attributes || {}).email || '')).toLowerCase();
+                      return terms.every(t => hay.includes(t)); };
+  const tries = [{ search: q }, { name: q }, { full_name: q },
+    { last_name: terms[terms.length - 1] }, { first_name: terms[0] }, { email: q }];
+  let found = [];
+  for (const params of tries) {
+    try {
+      const j = await get('/users', { ...params, page_size: 50 });
+      found = (j.data || []).filter(hits);
+    } catch { found = []; }
+    if (found.length) break;
+  }
+  const seen = new Set();
+  found = found.filter(u => !seen.has(String(u.id)) && seen.add(String(u.id))).slice(0, 8);
+  const out = found.map(u => {
+    const uid = String(u.id), em = String((u.attributes || {}).email || '');
+    clientNames.set(uid, nameOf(u) || 'Member');
+    return { uid, cid: tokenFor(uid), name: nameOf(u) || 'Member',
+             email: em ? em.replace(/^(.).*?(@.*)$/, '$1•••$2') : '' };
+  });
+  await pool(out, async m => { try { m.pack = await packFor(m.uid); } catch (e) { m.pack = null; m.packError = e.message; } });
+  return out.map(({ uid, ...m }) => m);
+}
+
+module.exports = { searchMembers, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
