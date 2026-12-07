@@ -636,7 +636,28 @@ function pickWeek(prog) {
   return { week, confirmed: false, by: null };
 }
 
-function workoutFor(week, day) {
+/**
+ * The series a programming tab is running, from its name: "December - EMOM"
+ * -> "EMOM". The tab is what gets deployed, so it's the source of truth; the
+ * Workout Name row is often a copied template still saying last month's series.
+ */
+function seriesOf(tab) {
+  const m = String(tab || '').match(/^\s*[A-Za-z]+\s*[-–—:|]\s*(.+?)\s*$/);
+  return m ? m[1] : '';
+}
+
+/** "Build a Fire W2 Monday" on the EMOM tab -> "EMOM W2 Monday". Names a coach
+ *  wrote by hand (no "W<n> <Day>" pattern) are left alone. */
+function nameFor(raw, series, day) {
+  const name = String(raw || '').trim();
+  if (!series) return name;
+  if (!name) return `${series} · ${day}`;
+  const m = name.match(/^(.*?)\s+(W\d+)\s+([A-Za-z]+day)$/i);
+  if (m && m[1].trim().toLowerCase() !== series.toLowerCase()) return `${series} ${m[2]} ${m[3]}`;
+  return name;
+}
+
+function workoutFor(week, day, tab) {
   if (!week || !week.days[day]) return null;
   const col = week.days[day].col;
   const get = label => {
@@ -646,7 +667,8 @@ function workoutFor(week, day) {
   const main = get('Main Workout / Flow');
   return {
     focus: week.days[day].focus,
-    name: get('Workout Name'),
+    name: nameFor(get('Workout Name'), seriesOf(tab), day),
+    series: seriesOf(tab),
     status: get('Status'),
     warmUp: get('Warm-Up'),
     main,
@@ -795,7 +817,7 @@ app.get('/api/day', async (req, res) => {
 
     // Weekends are coach-led unless a dated column in the sheet says otherwise.
     const weekend = (day === 'Saturday' || day === 'Sunday') && !(p.source === 'dated');
-    const workout = weekend ? null : workoutFor(p.week, day);
+    const workout = weekend ? null : workoutFor(p.week, day, p.tab);
 
     res.json({
       date: iso, day,
@@ -834,7 +856,7 @@ app.get('/api/week/review', async (req, res) => {
     const { week } = pickWeek(prog);
     if (!week) return res.json({ week: null, days: [] });
     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
-      .map(d => ({ day: d, ...(workoutFor(week, d) || { empty: true }) }));
+      .map(d => ({ day: d, ...(workoutFor(week, d, prog.tab) || { empty: true }) }));
     res.json({
       month: prog.month,
       weekLabel: week.label,
