@@ -1806,6 +1806,18 @@ app.post('/api/privates/grant', async (req, res) => {
   }
 });
 
+/** Look up members by name or email (Mariana Tek), with their private
+ *  lesson credits, to book someone who hasn't had a private yet. */
+app.get('/api/members/search', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').toLowerCase().trim();
+    await warm();
+    if (!(cache.staff || []).some(s => s.email === email)) return res.status(403).json({ error: 'Register as staff to search members.' });
+    if (!mariana.enabled()) return res.json({ enabled: false, results: [] });
+    res.json({ enabled: true, results: await mariana.searchMembers(req.query.q) });
+  } catch (e) { console.error('member search:', e.message); res.status(424).json({ error: e.message }); }
+});
+
 /** Private-lesson clients, upcoming privates and pack balances, from Mariana
  *  Tek Appointments. Coaches see their own clients and lessons; schedulers
  *  and confirmers see everyone's. */
