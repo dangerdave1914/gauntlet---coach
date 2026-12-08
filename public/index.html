@@ -531,6 +531,41 @@ input[type=email]{
 #intro video{width:100%;height:100%;object-fit:contain}   /* whole frame on every screen; its edges fade to black */
 .intro-skip{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 18px);left:0;right:0;text-align:center;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.12em;color:rgba(255,255,255,.55)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* ---- Outreach (Members -> Outreach): retention lists + email drafts ---- */
+.ot-sub{display:flex;gap:6px;margin-bottom:12px}
+.ot-sub button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--chalk);border-radius:10px;padding:9px 4px;cursor:pointer;text-align:center}
+.ot-sub button b{display:block;font:700 calc(22px * var(--fs))/1 'Barlow Condensed',sans-serif;color:var(--white)}
+.ot-sub button span{font:600 calc(11px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em}
+.ot-sub button[aria-pressed="true"]{border-color:var(--blue);background:rgba(61,139,255,.14)}
+.ot-rule{font-size:calc(13px * var(--fs));color:var(--chalk);margin:-4px 0 12px}
+.ot-off{border:1px solid var(--warn);color:var(--warn);border-radius:10px;padding:10px 12px;font-size:calc(13px * var(--fs));margin-bottom:12px}
+.ot-off ul{margin:6px 0 0;padding-left:18px}
+.slot .ot-name{font-weight:600;font-size:calc(16px * var(--fs))}
+.slot .ot-meta{font-size:calc(13px * var(--fs));color:var(--chalk);margin-top:2px}
+.slot .ot-subj{margin-top:8px;font-size:calc(14px * var(--fs))}
+.slot .ot-note{margin-top:8px;font-size:calc(13px * var(--fs));background:rgba(255,255,255,.05);border-radius:8px;padding:7px 9px}
+:root[data-theme="light"] .slot .ot-note{background:#F3F6FB}
+.ot-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.ot-tag{font:600 calc(11px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;padding:2px 7px;border-radius:5px;background:rgba(61,139,255,.18);color:var(--blue)}
+.ot-tag.ok{background:rgba(52,199,120,.16);color:#34C778}
+.ot-tag.warn{background:rgba(242,180,65,.18);color:var(--warn)}
+.ot-tag.mute{background:rgba(255,255,255,.08);color:var(--chalk)}
+.slot .acts a{border:1px solid var(--line);background:transparent;color:var(--white);border-radius:8px;padding:8px 13px;
+  font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em;text-decoration:none}
+.slot .acts a.off{opacity:.35;pointer-events:none}
+.slot .acts button.go{background:var(--blue);border-color:var(--blue);color:#fff}
+.slot .acts button[disabled]{opacity:.35;cursor:default}
+dialog footer button[disabled]{opacity:.4;cursor:default}
+.ot-sig{white-space:pre-wrap;font-size:calc(13px * var(--fs));color:var(--chalk);border-left:3px solid var(--blue);padding:4px 0 4px 10px;margin:4px 0 12px}
+.ot-opts{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:10px}
+.ot-opts button{border:1px solid var(--line);background:var(--card);color:var(--white);border-radius:9px;padding:11px 6px;font:500 calc(14px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer}
+.ot-opts button[aria-pressed="true"]{border-color:var(--blue);background:rgba(61,139,255,.18);font-weight:700}
+.ot-gate{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:16px;text-align:center}
+.ot-gate p{margin:0 0 12px;color:var(--chalk);font-size:calc(14px * var(--fs))}
+.ot-gate #gbtn{display:flex;justify-content:center;min-height:44px}
+.ot-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:calc(12px * var(--fs));color:var(--chalk);margin-top:14px}
+.ot-foot button{border:1px solid var(--line);background:transparent;color:var(--chalk);border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit}
 </style>
 </head>
 <body>
@@ -1591,8 +1626,10 @@ function renderMembers() {
   const tog = `<div class="viewtog" id="memtog">
       <button data-mv="classes" aria-pressed="${members.view === 'classes'}">Classes</button>
       <button data-mv="privates" aria-pressed="${members.view === 'privates'}">Privates</button>
+      <button data-mv="outreach" aria-pressed="${members.view === 'outreach'}">Outreach</button>
     </div>`;
   if (members.view === 'privates') { pane.innerHTML = tog + privatesHtml(); return; }
+  if (members.view === 'outreach') { pane.innerHTML = tog + outreachHtml(); outreachMounted(); return; }
 
   const d = members.data;
   if (!d) { pane.innerHTML = tog + '<p class="empty">Loading rosters…</p>'; return; }
@@ -1874,13 +1911,264 @@ function lessonsDialog(cid) {
 }
 
 /* One delegated handler for the whole pane: view switch, refresh, check-in. */
+
+/* ---------- Outreach: the retention agent's lists and email drafts ----------
+ * New members (first class this week) and members who dropped off (no class
+ * in 15+ days), from the weekly retention run. Shows phone numbers and sends
+ * email as Gauntlet, so it needs a real Google sign-in plus a spot on
+ * RETENTION_STAFF; the rest of the app doesn't. Every email is a draft until
+ * someone signed in approves it, and it goes out signed with their name. */
+const ot = { data: null, gate: null, err: null, view: null, busy: false };
+const OT_KIND = { new: 'New member', dropped: 'Dropped off' };
+
+async function loadOutreach() {
+  ot.err = null;
+  try {
+    const r = await fetch('/api/retention', { credentials: 'same-origin' });
+    const d = await r.json();
+    if (r.status === 401) { ot.gate = { need: 'signin', clientId: d.clientId }; ot.data = null; }
+    else if (r.status === 403) { ot.gate = { need: 'allow', email: d.email }; ot.data = null; }
+    else if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    else {
+      ot.gate = null; ot.data = d;
+      if (!ot.view) ot.view = (d.drafts || []).length ? 'drafts' : 'dropped';
+    }
+  } catch (e) { ot.err = e.message; }
+  if (members.view === 'outreach') renderMembers();
+}
+
+function otDay(iso) {
+  return iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+}
+const otDigits = p => String(p || '').replace(/[^\d+]/g, '');
+const otWho = e => String(e || '').split('@')[0];
+const otMine = () => (ot.data && ot.data.me && ot.data.me.name) || me.name || 'Coach';
+
+function outreachHtml() {
+  if (ot.err) return `<p class="empty">${esc(ot.err)}</p>`;
+  if (ot.gate && ot.gate.need === 'signin') return `<div class="ot-gate">
+      <h2 style="margin-bottom:6px">Sign in to see Outreach</h2>
+      <p>This shows members' phone numbers and sends email as Gauntlet, so it needs your Google account.</p>
+      ${ot.gate.clientId ? '<div id="gbtn"></div>' : '<p class="err">Google sign-in isn\'t set up on the server yet (GOOGLE_CLIENT_ID).</p>'}
+      <div class="err" id="g-err"></div></div>`;
+  if (ot.gate && ot.gate.need === 'allow') return `<div class="ot-gate">
+      <h2 style="margin-bottom:6px">Not on the Outreach list</h2>
+      <p>You're signed in as <b>${esc(ot.gate.email)}</b>. Ask Paul to add that email to Outreach.</p>
+      <div class="ot-foot" style="justify-content:center"><button data-o="signout">Use a different account</button></div></div>`;
+  const d = ot.data;
+  if (!d) return '<p class="empty">Loading outreach…</p>';
+  const run = `<div class="ot-foot"><span>${d.ranAt ? 'Updated ' + esc(new Date(d.ranAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : 'Runs every Monday morning'}</span>
+    <button data-o="run">${ot.busy ? 'Running… (1-2 min)' : 'Run now'}</button></div>`;
+  if (d.empty) return '<p class="empty">No report yet. Run it once to pull this week from Mariana Tek.</p>' + run;
+
+  // Ones that can actually send float to the top.
+  const optedIn = uid => (d.fresh.concat(d.dropped).find(p => p.uid === uid) || {}).emailOptIn === true;
+  const drafts = (d.drafts || []).slice().sort((a, b) => optedIn(b.uid) - optedIn(a.uid));
+  const open = l => l.filter(x => !x.status || x.status === 'Not contacted').length;
+  const sub = `<div class="ot-sub">
+    <button data-ov="drafts" aria-pressed="${ot.view === 'drafts'}"><b>${drafts.length}</b><span>Emails to approve</span></button>
+    <button data-ov="fresh" aria-pressed="${ot.view === 'fresh'}"><b>${d.fresh.length}</b><span>New · ${open(d.fresh)} to reach</span></button>
+    <button data-ov="dropped" aria-pressed="${ot.view === 'dropped'}"><b>${d.dropped.length}</b><span>Dropped · ${open(d.dropped)} to reach</span></button></div>`;
+
+  let body;
+  if (ot.view === 'drafts') {
+    body = sendingNote() + (drafts.length ? drafts.map(x => {
+      const m = d.fresh.concat(d.dropped).find(p => p.uid === x.uid) || {};
+      return `<div class="slot">
+        <div class="top"><span class="ot-name">${esc(x.name)}</span><span class="cls">${esc(OT_KIND[x.kind] || x.kind)}</span></div>
+        <div class="ot-meta">${esc(x.to)}${m.daysSince != null && x.kind === 'dropped' ? ' · last class ' + esc(otDay(m.lastVisit)) : ''}${x.kind === 'new' && m.firstVisit ? ' · first class ' + esc(otDay(m.firstVisit)) : ''}</div>
+        <div class="ot-subj">${esc(x.subject)}</div>
+        <div class="ot-tags">${x.editedBy ? `<span class="ot-tag">Edited by ${esc(otWho(x.editedBy))}</span>` : '<span class="ot-tag mute">Written by the agent</span>'}
+          ${m.emailOptIn === true ? '<span class="ot-tag ok">Opted in</span>' : '<span class="ot-tag warn">No email opt-in</span>'}</div>
+        <div class="acts"><button class="go" data-o="edit" data-id="${esc(x.id)}">Review &amp; send</button>
+          <button data-o="discard" data-id="${esc(x.id)}">Discard</button></div></div>`;
+    }).join('') : '<p class="empty">No emails waiting. Drafts show up here after each Monday run, or tap Email on anyone in New or Dropped.</p>')
+      + ((d.recentSent || []).length ? `<h2 class="sec" style="margin:14px 0 6px">Recently sent</h2>` + d.recentSent.slice(0, 5).map(x =>
+        `<div class="ot-meta" style="margin-bottom:6px"><b style="color:var(--white)">${esc(x.name)}</b> · ${esc(x.subject)} · approved by ${esc(otWho(x.approvedBy))}</div>`).join('') : '');
+  } else {
+    const list = ot.view === 'fresh' ? d.fresh : d.dropped;
+    const rule = ot.view === 'fresh'
+      ? `First class in the last ${d.settings.newWindowDays} days. Welcome them and get the second visit booked.`
+      : `No class in ${d.settings.lapseDays}+ days, but came in during the last ${d.settings.lookbackDays}. Regulars first.`;
+    body = `<p class="ot-rule">${esc(rule)}</p>` + (list.length ? list.map(x => memberCard(x)).join('') : '<p class="empty">Nobody on this list this week.</p>');
+  }
+  return sub + body + run;
+}
+
+function sendingNote() {
+  const s = ot.data.sending || {};
+  const why = [];
+  if (!s.on) why.push('Member email is switched off (Paul turns it on).');
+  if (!s.address) why.push('The gym address isn\'t set yet.');
+  if (s.approved && (!s.approved.new || !s.approved.dropped))
+    why.push('Templates waiting for Paul\'s approval: ' + ['new', 'dropped'].filter(k => !s.approved[k]).map(k => OT_KIND[k]).join(', ') + '.');
+  return why.length ? `<div class="ot-off"><b>Sending is off.</b> You can still edit drafts and tag-team them.<ul>${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : '';
+}
+
+function memberCard(x) {
+  const fresh = ot.view === 'fresh', d = ot.data;
+  const meta = fresh
+    ? `First class ${otDay(x.firstVisit)}${x.lastClass ? ' · ' + x.lastClass : ''} · ${x.lifetime == null ? x.visitsInLookback : x.lifetime} so far`
+    : `Last class ${otDay(x.lastVisit)} (${x.daysSince} days) · ${x.visitsInLookback} classes in ${d.settings.lookbackDays}d${x.lastClass ? ' · ' + x.lastClass : ''}`;
+  const tags = [];
+  if (x.status && x.status !== 'Not contacted') tags.push(`<span class="ot-tag ${/Coming back/.test(x.status) ? 'ok' : /Not interested|Do not contact/.test(x.status) ? 'warn' : ''}">${esc(x.status)}</span>`);
+  if (x.nextBooking) tags.push(`<span class="ot-tag ok">Booked ${esc(otDay(x.nextBooking.date))} ${esc(x.nextBooking.time)}</span>`);
+  if (!fresh && x.visitsInLookback >= 8) tags.push('<span class="ot-tag">Regular</span>');
+  if (!x.phone) tags.push('<span class="ot-tag warn">No phone</span>');
+  const hasDraft = (d.drafts || []).some(r => r.uid === x.uid);
+  const blocked = /Not interested|Do not contact/.test(x.status || '');
+  const sms = `sms:${otDigits(x.phone)}?&body=${encodeURIComponent(`Hey ${x.first || ''}, it's ${otMine()} from Gauntlet. `)}`;
+  return `<div class="slot">
+    <div class="ot-name">${esc(x.name)}</div><div class="ot-meta">${esc(meta)}</div>
+    ${tags.length ? `<div class="ot-tags">${tags.join('')}</div>` : ''}
+    ${x.note ? `<div class="ot-note">${esc(x.note)} <span class="ot-meta">· ${esc(otWho(x.updatedBy))}</span></div>` : ''}
+    <div class="acts">
+      <a class="${x.phone && !blocked ? '' : 'off'}" href="tel:${esc(otDigits(x.phone))}">Call</a>
+      <a class="${x.phone && !blocked ? '' : 'off'}" href="${esc(sms)}">Text</a>
+      <button ${x.email && !blocked ? '' : 'disabled'} data-o="email" data-uid="${esc(x.uid)}" data-kind="${fresh ? 'new' : 'dropped'}">${hasDraft ? 'Email draft' : 'Email'}</button>
+      <button class="go" data-o="log" data-uid="${esc(x.uid)}">Log</button>
+    </div></div>`;
+}
+
+/* Google's button, once the gate is on screen. */
+function outreachMounted() {
+  if (!(ot.gate && ot.gate.need === 'signin' && ot.gate.clientId) || !$('#gbtn')) return;
+  const go = () => {
+    google.accounts.id.initialize({ client_id: ot.gate.clientId, callback: async ({ credential }) => {
+      try {
+        const r = await fetch('/api/auth/google', { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error);
+        loadOutreach();
+      } catch (e) { const el = $('#g-err'); if (el) el.textContent = e.message; }
+    } });
+    google.accounts.id.renderButton($('#gbtn'), { theme: 'filled_blue', size: 'large', shape: 'pill', text: 'signin_with' });
+  };
+  if (window.google && google.accounts && google.accounts.id) return go();
+  if (!document.getElementById('gsi')) {
+    const sc = document.createElement('script');
+    sc.id = 'gsi'; sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = go;
+    document.head.appendChild(sc);
+  }
+}
+
+async function otPost(path, body) {
+  const r = await fetch('/api/retention/' + path, { method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const d = await r.json();
+  if (r.status === 401 || r.status === 403) { loadOutreach(); throw new Error('Sign in again.'); }
+  if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+  return d;
+}
+
+function outreachClick(e) {
+  const v = e.target.closest('[data-ov]');
+  if (v) { ot.view = v.dataset.ov; renderMembers(); return true; }
+  const b = e.target.closest('[data-o]');
+  if (!b) return false;
+  const act = b.dataset.o;
+  if (act === 'signout') { fetch('/api/auth/logout', { method: 'POST' }).then(() => loadOutreach()); return true; }
+  if (act === 'run') {
+    if (ot.busy) return true;
+    ot.busy = true; renderMembers();
+    otPost('run').then(r => loadOutreach().then(() => alert(`${r.counts.new} new, ${r.counts.dropped} dropped off, ${r.draftsMade || 0} new drafts.`)))
+      .catch(err => alert(err.message)).finally(() => { ot.busy = false; renderMembers(); });
+    return true;
+  }
+  if (act === 'edit') { draftDialog((ot.data.drafts || []).find(x => x.id === b.dataset.id)); return true; }
+  if (act === 'discard') {
+    const x = (ot.data.drafts || []).find(r => r.id === b.dataset.id);
+    if (!x || !confirm(`Discard the email to ${x.name}? You can still call or text them.`)) return true;
+    otPost('draft/discard', { id: x.id }).then(loadOutreach).catch(err => alert(err.message));
+    return true;
+  }
+  if (act === 'email') {
+    const open = (ot.data.drafts || []).find(r => r.uid === b.dataset.uid);
+    if (open) { draftDialog(open); return true; }
+    b.disabled = true;
+    otPost('draft/new', { uid: b.dataset.uid, kind: b.dataset.kind })
+      .then(r => { ot.data.drafts = (ot.data.drafts || []).concat(r.draft); draftDialog(r.draft); renderMembers(); })
+      .catch(err => { alert(err.message); b.disabled = false; });
+    return true;
+  }
+  if (act === 'log') { logDialog(b.dataset.uid); return true; }
+  return true;
+}
+
+function draftDialog(x) {
+  if (!x) return;
+  const s = ot.data.sending || {}, m = ot.data.fresh.concat(ot.data.dropped).find(p => p.uid === x.uid) || {};
+  const block = !s.on ? 'Sending is off. Paul switches member email on once the templates are approved.'
+    : !s.address ? 'The gym address isn\'t set, and every email needs it.'
+    : !(s.approved || {})[x.kind] ? `Paul hasn't approved the "${OT_KIND[x.kind]}" template yet.`
+    : (s.requireOptIn && m.emailOptIn !== true) ? `${x.name} hasn't opted in to email. Call or text instead.` : '';
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `
+    <h2>${esc(x.name)}</h2>
+    <p class="sub">To ${esc(x.to)} · ${esc(OT_KIND[x.kind] || '')}${x.editedBy ? ' · last edited by ' + esc(otWho(x.editedBy)) : ' · written by the agent'}</p>
+    <input type="text" id="d-subj" value="${esc(x.subject)}" aria-label="Subject" maxlength="200">
+    <textarea id="d-body" aria-label="Message" style="min-height:220px">${esc(x.body)}</textarea>
+    <div class="sub" style="margin:8px 0 2px">Added when it sends:</div>
+    <div class="ot-sig">${esc(otMine())}\nGauntlet Fitness\n\nGym address + unsubscribe link</div>
+    ${block ? `<div class="ot-off" style="margin-bottom:10px">${esc(block)}</div>` : ''}
+    <footer style="position:static;padding:0;gap:8px;background:none">
+      <button id="d-close">Close</button>
+      <button id="d-save">Save</button>
+      <button class="primary" id="d-send" ${block ? 'disabled' : ''}>Approve &amp; send</button>
+    </footer><div class="err" id="err"></div>`;
+  const vals = () => ({ id: x.id, subject: $('#d-subj').value, body: $('#d-body').value });
+  const changed = () => $('#d-subj').value !== x.subject || $('#d-body').value !== x.body;
+  $('#d-close').onclick = () => { if (!changed() || confirm('Close without saving your edits?')) $('#dlg').close(); };
+  $('#d-save').onclick = async () => {
+    $('#d-save').disabled = true;
+    try { await otPost('draft/save', vals()); Object.assign(x, vals(), { editedBy: (ot.data.me || {}).email }); $('#dlg').close(); loadOutreach(); }
+    catch (e) { $('#err').textContent = e.message; $('#d-save').disabled = false; }
+  };
+  $('#d-send').onclick = async () => {
+    if (!confirm(`Send this to ${x.name} (${x.to}), signed "${otMine()}"?`)) return;
+    $('#d-send').disabled = true; $('#d-send').textContent = 'Sending…';
+    try { await otPost('draft/send', vals()); $('#dlg').close(); loadOutreach(); }
+    catch (e) { $('#err').textContent = e.message; $('#d-send').disabled = false; $('#d-send').textContent = 'Approve & send'; }
+  };
+}
+
+function logDialog(uid) {
+  const x = ot.data.fresh.concat(ot.data.dropped).find(p => p.uid === uid);
+  if (!x) return;
+  let pick = x.status && x.status !== 'Not contacted' ? x.status : null;
+  const opts = () => ot.data.statuses.filter(t => t !== 'Not contacted').map(t =>
+    `<button data-st="${esc(t)}" aria-pressed="${pick === t}">${esc(t)}</button>`).join('');
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `
+    <h2>${esc(x.name)}</h2><p class="sub">${esc(x.phone || x.email || '')}</p>
+    <div class="ot-opts" id="l-opts">${opts()}</div>
+    <textarea id="l-note" placeholder="Note for the team, e.g. hurt his shoulder, back in two weeks">${esc(x.note || '')}</textarea>
+    <footer style="position:static;padding:0;gap:8px;background:none">
+      <button onclick="dlg.close()">Cancel</button><button class="primary" id="l-save">Save</button>
+    </footer><div class="err" id="err"></div>`;
+  $('#l-opts').onclick = e => { const b = e.target.closest('[data-st]'); if (b) { pick = b.dataset.st; $('#l-opts').innerHTML = opts(); } };
+  $('#l-save').onclick = async () => {
+    $('#l-save').disabled = true;
+    const status = pick || x.status || 'Not contacted', note = $('#l-note').value.trim();
+    try {
+      const r = await otPost('status', { uid: x.uid, name: x.name, status, note });
+      ot.data.fresh.concat(ot.data.dropped).filter(p => p.uid === x.uid)
+        .forEach(p => Object.assign(p, { status, note, updatedBy: r.by }));
+      $('#dlg').close(); renderMembers();
+    } catch (e) { $('#err').textContent = e.message; $('#l-save').disabled = false; }
+  };
+}
+
 $('#pane-members').addEventListener('click', async e => {
   const v = e.target.closest('#memtog button');
   if (v) {
     members.view = v.dataset.mv; renderMembers();
     if (members.view === 'privates' && !members.priv) loadPrivates();
+    if (members.view === 'outreach' && !ot.data) loadOutreach();
     return;
   }
+  if (outreachClick(e)) return;
   if (e.target.closest('#mem-refresh')) return loadMembers(true);
   if (e.target.closest('#priv-refresh')) return loadPrivates(true);
   if (e.target.closest('#bk-open')) return bookDialog();

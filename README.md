@@ -270,11 +270,33 @@ First run: after setting `MT_API_KEY`, open
 only (no member data), which shows whether the date and class_session filters
 took and what Mariana Tek actually calls each field.
 
+## Outreach (Members → Outreach)
+
+The retention agent's weekly lists show up here: members who are **new** (first class in the last 7 days) and members who **dropped off** (no class in 15+ days). Staff can call or text each person, log how it went, and review email drafts. Every draft needs a staff member to edit it if they want, then tap **Approve & send**. The email goes out from Gauntlet's account, signed with that person's name. The agent itself runs in Gauntlet's Google account (agent-engine → `engine/agents/retention`), and this app only talks to it.
+
+This is the first part of the app that uses a **real sign-in**. It shows phone numbers and sends email as Gauntlet, so typing an email isn't enough. Staff tap "Sign in with Google," the server checks the token with Google, and then it sets a signed cookie that lasts 30 days. Only emails on `RETENTION_STAFF` get in.
+
+Setup:
+
+1. **Google sign-in client.** In console.cloud.google.com, create a project (or use an existing one), then go to APIs & Services → Credentials → Create credentials → OAuth client ID → **Web application**. Under Authorized JavaScript origins, add `https://gauntletstaff-app-5lwt7.ondigitalocean.app` and any custom domain. Copy the client ID. This needs no service-account key, so the org policy that blocks keys doesn't apply.
+2. Add these App-Level Environment Variables:
+
+| Key | Value |
+|---|---|
+| `GOOGLE_CLIENT_ID` | the client ID from step 1 |
+| `SESSION_SECRET` | a long random string. Mark it **Encrypt**. Changing it signs everyone out |
+| `RETENTION_URL` | the retention script's web app `/exec` URL |
+| `RETENTION_SECRET` | that script's `BRIDGE_SECRET`. Mark it **Encrypt** |
+| `RETENTION_STAFF` | the Google emails allowed in: Paul, the desk, coaches |
+
+To add or remove someone, edit `RETENTION_STAFF` and redeploy.
+
 ## Known gaps
 
 - Coaches identify themselves by typed email at intake. Nothing stops someone
   typing another coach's address, which matters more now that swap
-  notifications name people. Cloudflare Access fixes this properly.
+  notifications name people. Outreach already uses Google sign-in (`auth.js`).
+  The next step is moving the rest of the app onto it.
 - Swap notifications go to `NOTIFY_TO`, not to the individual coach being
   asked — per-person email needs the Staff tab wired into the notify step.
 - No notification when a week goes unconfirmed; confirm in person for now.

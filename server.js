@@ -26,6 +26,11 @@
  *   MT_SHIFT_TYPES       (optional) pin categories to shift type ids, e.g. coaching:12,private:13,admin:14
  *   MT_EMPLOYEE_IDS      (optional) pin staff to Mariana Tek employee ids, e.g. david@x.com:123
  *   MT_TIMECLOCK_PATH    (optional) defaults to /time_clock_shifts
+ *   GOOGLE_CLIENT_ID     OAuth web client ID for Google sign-in (Outreach needs it)
+ *   SESSION_SECRET       long random string that signs sign-in cookies (mark Encrypt)
+ *   RETENTION_URL        the retention agent's Apps Script /exec URL (Members -> Outreach)
+ *   RETENTION_SECRET     that script's BRIDGE_SECRET (mark Encrypt)
+ *   RETENTION_STAFF      emails allowed into Outreach: Paul, the desk, coaches
  *   TV_URL               (optional) the lobby TV Worker. Defaults to
  *                        https://gauntlet-bingo.dangerdave1914.workers.dev
  *   PORT                 (App Platform sets this automatically)
@@ -34,6 +39,8 @@
 const express = require('express');
 const path = require('path');
 const mariana = require('./mariana');
+const auth = require('./auth');
+const retention = require('./retention');
 
 const app = express();
 app.use(express.json());
@@ -2158,6 +2165,11 @@ app.get('/healthz', (_, res) => res.send('ok'));
 /* Any /api path that isn't a route, and any error Express itself catches
  * (bad JSON body, etc.), answers in JSON. An HTML error page reaching the
  * phone shows up as "Unexpected token '<'", which tells nobody anything. */
+/* -------------------------------------------- sign-in + Outreach (retention) */
+
+auth.mount(app);
+retention.mount(app, { nameFor: email => ((cache.staff || []).find(s => s.email === email) || {}).name });
+
 app.use('/api', (req, res) => res.status(404).json({ error: `No such route: ${req.method} ${req.path}` }));
 app.use((err, req, res, next) => {
   console.error('unhandled:', err && err.stack || err);
