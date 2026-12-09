@@ -1959,5 +1959,142 @@ async function pushAvailability({ pid, ptype = 'employee', hours }) {
   throw err;
 }
 
-module.exports = { pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+/* ------------------------------------------------------- member card */
+
+/** First attribute that looks like a profile photo, and its current value. */
+const PHOTO_KEY = /(^|_)(profile_?image|image|photo|avatar|picture|headshot)(_url)?$/i;
+function photoOf(attrs) {
+  const keys = Object.keys(attrs || {}).filter(k => PHOTO_KEY.test(k));
+  keys.sort((a, b) => (/profile/i.test(b) - /profile/i.test(a)) || a.length - b.length);
+  const k = keys[0] || null;
+  const v = k ? attrs[k] : null;
+  const url = typeof v === 'string' ? v : v && typeof v === 'object' ? (v.url || v.large || v.medium || v.original || null) : null;
+  return { field: k, url, fields: keys };
+}
+
+async function userRecord(uid) {
+  const j = await get(`/users/${encodeURIComponent(uid)}`);
+  return (j && j.data) || null;
+}
+
+/**
+ * One member, for the staff member card: contact, memberships, every credit
+ * balance (not just privates), class count, next milestone, and the profile
+ * photo if Mariana Tek has one. Memberships come from whichever endpoint
+ * this account answers; a miss there just leaves the list empty.
+ */
+async function memberCard(cid) {
+  const uid = tokens.get(String(cid));
+  if (!uid) throw new Error('That member link expired. Search for them again.');
+  const u = await userRecord(uid);
+  const a = (u && u.attributes) || {};
+  const name = [a.first_name, a.last_name].filter(Boolean).join(' ') || clientNames.get(String(uid)) || 'Member';
+  const photo = photoOf(a);
+
+  let memberships = [], membershipNote = null;
+  for (const path of ['/user_memberships', '/memberships']) {
+    try {
+      const { data } = await getAll(path, { user: uid, page_size: 50 });
+      const mine = (data || []).filter(m => !relId(m, 'user') || String(relId(m, 'user')) === String(uid));
+      memberships = mine.map(m => {
+        const x = m.attributes || {};
+        return { name: x.membership_name || x.name || x.title || (x.membership && x.membership.name) || 'Membership',
+                 status: x.status || x.membership_status || (x.is_active === false ? 'inactive' : x.is_active ? 'active' : ''),
+                 start: x.start_date || x.start_datetime || null, end: x.end_date || x.end_datetime || x.cancellation_date || null,
+                 renews: x.renewal_date || x.next_billing_date || x.billing_date || null };
+      }).sort((p, q) => (String(q.status).toLowerCase() === 'active') - (String(p.status).toLowerCase() === 'active'));
+      membershipNote = null; break;
+    } catch (e) { membershipNote = e.message; }
+  }
+
+  // Every credit type: root packages only (usage rows point at a parent).
+  let credits = [];
+  try {
+    const { data } = await getAll(CREDITS_PATH, { user: uid, page_size: 100 });
+    const now = Date.now();
+    const roots = data.filter(t => (!relId(t, 'user') || String(relId(t, 'user')) === String(uid)) && !relId(t, 'parent_credit_transaction'));
+    const by = new Map();
+    for (const t of roots) {
+      const x = t.attributes || {};
+      const left = Number(x.remaining_credits_cache || 0);
+      const exp = x.expiration_datetime ? Date.parse(x.expiration_datetime) : null;
+      if (x.is_expired || left <= 0 || (exp && exp < now)) continue;
+      const k = String(x.credit_name || 'Credits');
+      const e = by.get(k) || { name: k, left: 0, expires: null };
+      e.left += left;
+      if (exp && (!e.expires || exp < Date.parse(e.expires))) e.expires = new Date(exp).toISOString();
+      by.set(k, e);
+    }
+    credits = [...by.values()].sort((p, q) => (PRIVATE_MATCH.test(q.name) - PRIVATE_MATCH.test(p.name)) || q.left - p.left);
+  } catch (e) { credits = null; }
+
+  let classes = null;
+  try { classes = await countOne(uid); } catch {}
+
+  return {
+    cid: String(cid), name,
+    email: a.email || '', phone: a.phone_number || a.phone || a.mobile_phone || '',
+    since: a.date_joined || a.created_at || a.join_date || null,
+    photo: photo.url, photoField: photo.field,
+    memberships, membershipNote, credits, classes, nextMilestone: classes == null ? null : nextMilestone(classes),
+  };
+}
+
+/**
+ * Sets the member's Mariana Tek profile photo from a JPEG data URL. The
+ * field comes from the member's own record (whatever key looks like a photo),
+ * a couple of body shapes are tried, and it only counts as saved if the
+ * re-read record shows a different photo than before.
+ */
+async function setMemberPhoto(cid, dataUrl) {
+  const uid = tokens.get(String(cid));
+  if (!uid) throw new Error('That member link expired. Search for them again.');
+  const m = String(dataUrl || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new Error('That photo didn\'t come through as an image.');
+  const before = await userRecord(uid);
+  const ph = photoOf((before && before.attributes) || {});
+  if (!ph.field) {
+    const keys = Object.keys((before && before.attributes) || {}).join(', ');
+    const err = new Error('Mariana Tek\'s member record has no photo field the app can see. Fields: ' + keys);
+    err.code = 'NO_FIELD'; throw err;
+  }
+  const fields = [...new Set([ph.field, ph.field.replace(/_url$/i, ''), ...ph.fields])];
+  const path = `/users/${encodeURIComponent(uid)}`;
+  const send = async (method, body, contentType) => {
+    const res = await fetch(BASE + path, { method,
+      headers: { Authorization: `Bearer ${KEY}`, Accept: 'application/vnd.api+json', ...(contentType ? { 'Content-Type': contentType } : {}) },
+      body, signal: AbortSignal.timeout(30000) });
+    const text = await res.text();
+    return { status: res.status, ok: res.ok, text: text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) };
+  };
+  const tries = [];
+  const attempts = [];
+  for (const f of fields) {
+    attempts.push({ label: `PATCH json ${f}`, run: () => send('PATCH',
+      JSON.stringify({ data: { type: 'users', id: String(uid), attributes: { [f]: dataUrl } } }), 'application/vnd.api+json') });
+  }
+  for (const f of fields) {
+    attempts.push({ label: `PATCH upload ${f}`, run: () => {
+      const fd = new FormData();
+      fd.append(f, new Blob([Buffer.from(m[2], 'base64')], { type: m[1] }), 'photo.' + (m[1].split('/')[1] === 'jpeg' ? 'jpg' : m[1].split('/')[1]));
+      return send('PATCH', fd, null);
+    } });
+  }
+  for (const a of attempts) {
+    let r;
+    try { r = await a.run(); } catch (e) { tries.push(`${a.label}: ${e.message}`); continue; }
+    if (!r.ok) { tries.push(`${a.label}: ${r.status} ${r.text}`); if (r.status === 401 || r.status === 403) break; continue; }
+    const after = photoOf(((await userRecord(uid)) || {}).attributes || {});
+    if (after.url && after.url !== ph.url) {
+      console.log(`member photo ${uid}: ${a.label} ok`);
+      return { ok: true, photo: after.url, via: a.label };
+    }
+    tries.push(`${a.label}: accepted but the profile photo didn't change`);
+  }
+  console.log(`member photo ${uid}: failed`, tries);
+  const err = new Error('Mariana Tek didn\'t take the photo: ' + tries.join(' | '));
+  err.tried = tries; throw err;
+}
+
+module.exports = { memberCard, setMemberPhoto, pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
