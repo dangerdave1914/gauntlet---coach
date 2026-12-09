@@ -461,6 +461,25 @@ button.wk-card:active{filter:brightness(1.3)}
 .wk-card.priv{background:rgba(54,196,140,.16);border-left-color:#36C48C}
 .wk-card.priv.me{background:rgba(54,196,140,.30);box-shadow:inset 0 0 0 1px #36C48C}
 .wk-card.me{background:rgba(61,139,255,.32);box-shadow:inset 0 0 0 1px var(--blue)}
+.mc-top{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.mc-top .when a{color:var(--chalk);text-decoration:none}
+.mc-photo{width:84px;height:84px;border-radius:50%;object-fit:cover;flex:none;border:2px solid var(--line)}
+.mc-ini{display:flex;align-items:center;justify-content:center;background:var(--card);color:var(--chalk);font:700 30px 'Barlow Condensed',sans-serif}
+.mc-cam{display:block;text-align:center;padding:11px;border-radius:9px;border:1px dashed var(--blue);color:var(--blue);cursor:pointer;
+  font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px}
+.mc-shot{display:flex;gap:8px}
+.mc-shot button{flex:1;padding:11px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--white);font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
+.mc-shot button.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.mc-shot button:disabled{opacity:.6}
+.mc-stats{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 4px}
+.mc-stats>div{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.mc-big{font:700 calc(26px * var(--fs))/1 'Barlow Condensed',sans-serif}
+.mc-h{margin:14px 0 4px;text-transform:uppercase;letter-spacing:.1em;font-size:calc(11px * var(--fs))}
+.mc-li{padding:8px 0;border-top:1px solid var(--line)}
+.mc-li b{font-weight:600}
+.mc-tag{margin-left:8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--chalk)}
+.mc-tag.ok{color:#36C48C}
+.mc-num{float:right;font:700 calc(18px * var(--fs)) 'Barlow Condensed',sans-serif}
 .ms-q{width:100%;margin:0 0 8px;padding:11px 12px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--white);font:inherit;font-size:calc(15px * var(--fs));-webkit-appearance:none;appearance:none}
 .ms-q::placeholder{color:var(--chalk)}
 .ms-res{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
@@ -1749,6 +1768,96 @@ $('#pane-members').addEventListener('input', e => {
   msSearch(msState, e.target.value, () => { const box = $('#ms-res'); if (box) box.innerHTML = msResultsHtml(msState, true); });
 });
 
+/* ---- member card: who they are, what they have, and their photo ---- */
+const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+// A bare date (2026-09-01) is a calendar day, not midnight UTC: read it at local noon so it doesn't slip a day.
+const mcFmt = iso => iso ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso + 'T12:00:00' : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+let mc = null;   // { pre, card, error, shot }
+
+async function openMemberCard(pre) {
+  if (!pre) return;
+  mc = { pre, card: null, error: '', shot: null };
+  $('#dlg').showModal(); paintCard();
+  try {
+    const r = await fetch(`/api/members/card?email=${encodeURIComponent(me.email)}&cid=${encodeURIComponent(pre.cid)}`);
+    const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    if (mc && mc.pre.cid === pre.cid) { mc.card = d; paintCard(); }
+  } catch (e) { if (mc) { mc.error = e.message; paintCard(); } }
+}
+
+function paintCard() {
+  if (!mc) return;
+  const c = mc.card, name = (c && c.name) || mc.pre.name;
+  const photo = mc.shot ? mc.shot.url : c && c.photo;
+  const face = photo ? `<img class="mc-photo" src="${esc(photo)}" alt="">` : `<div class="mc-photo mc-ini">${esc(initials(name))}</div>`;
+  let body = '';
+  if (mc.error) body = `<p class="err">${esc(mc.error)}</p>`;
+  else if (!c) body = '<p class="sub">Loading from Mariana Tek…</p>';
+  else {
+    const mem = c.memberships.length
+      ? c.memberships.map(m => `<div class="mc-li"><b>${esc(m.name)}</b><span class="mc-tag ${/active/i.test(m.status) && !/in/i.test(m.status) ? 'ok' : ''}">${esc(m.status || '')}</span>
+          <div class="when">${[m.start && 'since ' + mcFmt(m.start), m.renews && 'renews ' + mcFmt(m.renews), m.end && 'ends ' + mcFmt(m.end)].filter(Boolean).join(' · ')}</div></div>`).join('')
+      : `<p class="when">${c.membershipNote ? 'Memberships unavailable: ' + esc(c.membershipNote) : 'No memberships on file.'}</p>`;
+    const cr = c.credits == null ? '<p class="when">Credits unavailable.</p>'
+      : c.credits.length ? c.credits.map(x => `<div class="mc-li"><b>${esc(x.name)}</b><span class="mc-num">${x.left}</span>
+          ${x.expires ? `<div class="when">soonest expires ${mcFmt(x.expires)}</div>` : ''}</div>`).join('')
+      : '<p class="when">No credits left.</p>';
+    body = `
+      <div class="mc-stats">
+        <div><span class="mc-big">${c.classes == null ? '–' : c.classes}</span><span class="when">classes</span></div>
+        ${c.nextMilestone ? `<div>${rewardChip(c.nextMilestone)}<span class="when">${c.nextMilestone - c.classes} to ${esc(rewardFor(c.nextMilestone).label)}</span></div>` : ''}
+        ${c.since ? `<div><span class="mc-big" style="font-size:15px">${mcFmt(c.since)}</span><span class="when">member since</span></div>` : ''}
+      </div>
+      <p class="sub mc-h">Memberships</p>${mem}
+      <p class="sub mc-h">Credits</p>${cr}`;
+  }
+  const contact = c ? [c.phone && `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>`, c.email && `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>`].filter(Boolean).join(' · ') : '';
+  const shotBar = mc.shot
+    ? `<div class="mc-shot"><button id="mc-retake">Retake</button><button class="primary" id="mc-use" ${mc.shot.busy ? 'disabled' : ''}>${mc.shot.busy ? 'Saving…' : 'Use this photo'}</button></div>
+       ${mc.shot.msg ? `<p class="${mc.shot.ok ? 'sub' : 'err'}" style="margin-top:6px">${esc(mc.shot.msg)}</p>` : ''}`
+    : `<label class="mc-cam">📷 ${photo ? 'Retake profile photo' : 'Take profile photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>`;
+  $('#sheet').innerHTML = `
+    <div class="mc-top">${face}<div><h2 style="margin:0">${esc(name)}</h2><div class="when">${contact}</div></div></div>
+    ${shotBar}
+    ${body}
+    <footer style="position:static;padding:0;gap:8px;background:none;margin-top:14px">
+      <button onclick="dlg.close()">Close</button>
+      ${members.priv && (members.priv.coaches || []).length ? '<button class="primary" id="mc-book">Book a private</button>' : ''}
+    </footer>`;
+  if ($('#mc-file')) $('#mc-file').onchange = e => takeShot(e.target.files && e.target.files[0]);
+  if ($('#mc-retake')) $('#mc-retake').onclick = () => { mc.shot = null; paintCard(); setTimeout(() => $('#mc-file') && $('#mc-file').click(), 50); };
+  if ($('#mc-use')) $('#mc-use').onclick = sendShot;
+  if ($('#mc-book')) $('#mc-book').onclick = () => bookDialog({ ...mc.pre, name });
+}
+
+/** Camera photo -> centered square, 600px, JPEG: small enough to upload fast. */
+function takeShot(file) {
+  if (!file) return;
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => {
+    const side = Math.min(img.naturalWidth, img.naturalHeight), out = Math.min(600, side);
+    const cv = document.createElement('canvas'); cv.width = cv.height = out;
+    cv.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, out, out);
+    URL.revokeObjectURL(url);
+    mc.shot = { url: cv.toDataURL('image/jpeg', 0.82) };
+    paintCard();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); mc.shot = { url: '', msg: 'Couldn\'t read that photo. Try again.' }; paintCard(); };
+  img.src = url;
+}
+async function sendShot() {
+  const shot = mc.shot; if (!shot || !shot.url) return;
+  shot.busy = true; shot.msg = ''; paintCard();
+  try {
+    const r = await fetch('/api/members/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: me.email, cid: mc.pre.cid, image: shot.url }) });
+    const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+    if (mc.card) mc.card.photo = d.photo;
+    mc.shot = null; paintCard();
+    $('#sheet').insertAdjacentHTML('afterbegin', '<p class="sub" style="color:#36C48C;margin:0 0 8px">Photo saved to Mariana Tek.</p>');
+  } catch (e) { shot.busy = false; shot.ok = false; shot.msg = e.message; paintCard(); }
+}
+
 /* Book a private: client, date, start time, coach (schedulers pick any
  * coach; a coach books themselves). Clients with no lessons left are shown
  * but can't be picked — Mariana Tek would refuse the booking. */
@@ -1886,6 +1995,8 @@ $('#pane-members').addEventListener('click', async e => {
   if (e.target.closest('#bk-open')) return bookDialog();
   const mb = e.target.closest('button[data-msbook]');
   if (mb) return bookDialog((msState.results || []).find(m => m.cid === mb.dataset.msbook));
+  const mr = e.target.closest('#ms-res .ms-row[data-mcid]');
+  if (mr) return openMemberCard((msState.results || []).find(m => m.cid === mr.dataset.mcid));
   const lb = e.target.closest('button[data-lessons]');
   if (lb) return lessonsDialog(lb.dataset.lessons);
   const pl = e.target.closest('button[data-packlink]');

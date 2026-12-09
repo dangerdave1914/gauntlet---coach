@@ -36,7 +36,10 @@ const path = require('path');
 const mariana = require('./mariana');
 
 const app = express();
-app.use(express.json());
+// Member photos arrive as JPEG data URLs (resized on the phone to ~100 KB),
+// above express's 100 KB default; every other route keeps the default.
+const jsonSmall = express.json(), jsonPhoto = express.json({ limit: '3mb' });
+app.use((req, res, next) => (req.path === '/api/members/photo' ? jsonPhoto : jsonSmall)(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const SCRIPT_URL = process.env.APPS_SCRIPT_URL;
@@ -1828,6 +1831,30 @@ app.get('/api/members/search', async (req, res) => {
     if (!mariana.enabled()) return res.json({ enabled: false, results: [] });
     res.json({ enabled: true, ...mariana.searchMembers(req.query.q) });
   } catch (e) { console.error('member search:', e.message); res.status(424).json({ error: e.message }); }
+});
+
+/** One member's card: memberships, credits, classes, photo. Staff only. */
+app.get('/api/members/card', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').toLowerCase().trim();
+    await warm();
+    if (!(cache.staff || []).some(s => s.email === email)) return res.status(403).json({ error: 'Staff only.' });
+    if (!mariana.enabled()) return res.status(424).json({ error: 'Mariana Tek isn\'t connected.' });
+    res.json(await mariana.memberCard(req.query.cid));
+  } catch (e) { console.error('member card:', e.message); res.status(424).json({ error: e.message }); }
+});
+
+/** Set a member's Mariana Tek profile photo from the phone's camera. */
+app.post('/api/members/photo', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    await warm();
+    const me = (cache.staff || []).find(s => s.email === email);
+    if (!me) return res.status(403).json({ error: 'Staff only.' });
+    const r = await mariana.setMemberPhoto(req.body.cid, req.body.image);
+    console.log(`member photo set by ${me.name}`);
+    res.json(r);
+  } catch (e) { console.error('member photo:', e.message); res.status(424).json({ error: e.message, code: e.code || null }); }
 });
 
 /** Private Lesson credits for the members a search is showing. */
