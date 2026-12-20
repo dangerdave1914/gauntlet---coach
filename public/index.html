@@ -550,6 +550,26 @@ input[type=email]{
 #intro video{width:100%;height:100%;object-fit:contain}   /* whole frame on every screen; its edges fade to black */
 .intro-skip{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 18px);left:0;right:0;text-align:center;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.12em;color:rgba(255,255,255,.55)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+/* TV setup guide: lets any coach recast the lobby page with URLCast */
+.tvsetup{display:flex;align-items:center;gap:12px;width:100%;margin:-4px 0 14px;padding:12px 14px;border:0;border-radius:var(--r-lg,16px);
+  background:var(--card);box-shadow:var(--shadow,none);color:var(--white);font:inherit;text-align:left;cursor:pointer}
+.tvsetup .ic{flex:none;width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--grad,var(--blue));color:#fff;font-size:18px}
+.tvsetup b{display:block;font:600 calc(15px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.tvsetup span{font-size:calc(12.5px * var(--fs));color:var(--chalk)}
+.tvsetup .go{margin-left:auto;color:var(--blue-hi,var(--blue));font-size:20px}
+.tvlink{display:flex;gap:8px;margin:12px 0 4px}
+.tvlink input{flex:1;min-width:0;font:500 13px ui-monospace,Menlo,monospace;color:var(--white);background:var(--card-2,var(--card));border:0;border-radius:12px;padding:12px;box-shadow:inset 0 0 0 1px var(--line)}
+.tvlink button{flex:none;border:0;border-radius:999px;padding:0 18px;background:var(--grad,var(--blue));color:#fff;font:600 13px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
+.tvlink button.ok{background:var(--go,#2BD98A);color:#04220F}
+.tvsteps{list-style:none;counter-reset:st;margin:14px 0 0;padding:0}
+.tvsteps li{counter-increment:st;position:relative;padding:0 0 14px 38px;font-size:calc(14.5px * var(--fs));line-height:1.45}
+.tvsteps li::before{content:counter(st);position:absolute;left:0;top:-1px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  background:var(--card-2,var(--card));box-shadow:inset 0 0 0 1px var(--line);font:700 13px 'Barlow Condensed',sans-serif;color:var(--blue-hi,var(--blue))}
+.tvsteps li b{color:var(--white)}
+.tvsteps img{display:block;width:100%;max-width:300px;margin:10px 0 2px;border-radius:14px;box-shadow:0 0 0 1px var(--line)}
+.tvnote{font-size:calc(13px * var(--fs));color:var(--chalk);border-left:3px solid var(--warn);background:rgba(255,178,36,.08);padding:9px 12px;border-radius:0 10px 10px 0;margin-top:4px}
+.tvnote a{color:var(--blue-hi,var(--blue))}
+
 
 /* =====================================================================
  * GAUNTLET COACH — UI REFRESH  (v2 "Electric Navy")
@@ -1395,7 +1415,53 @@ function screenBox() {
   if (!tv.box) { tv.box = document.createElement('div'); tv.box.id = 'scr'; }
   const pane = $('#pane-workout');
   if (pane.firstChild !== tv.box) pane.insertBefore(tv.box, pane.firstChild);
+  // The setup guide sits under the check and never depends on it: a TV that's
+  // gone dark is exactly when the check might also be failing.
+  if (!tv.setup) {
+    tv.setup = document.createElement('button');
+    tv.setup.id = 'tv-setup'; tv.setup.className = 'tvsetup';
+    tv.setup.innerHTML = `<i class="ic">📺</i><div><b>Set up the TV</b>
+      <span>Screen went out? Recast it from your phone.</span></div><i class="go">›</i>`;
+  }
+  if (tv.box.nextSibling !== tv.setup) pane.insertBefore(tv.setup, tv.box.nextSibling);
   return tv.box;
+}
+
+/* ------------------------------------------------ TV setup guide ------ */
+/* The lobby page picks the right workout by itself, so this one address is
+ * all a coach ever needs to cast. Change it here if the Worker moves. */
+const TV_CAST_URL = 'https://gauntlet-bingo.dangerdave1914.workers.dev/lobby.html';
+const URLCAST_STORE = 'https://apps.apple.com/app/id1621660327';
+
+function openTvSetup() {
+  $('#sheet').innerHTML = `
+    <h2>Set up the TV</h2>
+    <p class="sub">Puts the lobby screen back on a TV in about a minute. The lobby page picks the day's workout on its own.</p>
+    <div class="tvlink">
+      <input id="tv-url" readonly value="${esc(TV_CAST_URL)}" aria-label="TV link">
+      <button id="tv-copy">Copy link</button>
+    </div>
+    <ol class="tvsteps">
+      <li><b>Join the gym Wi-Fi.</b> Your phone has to be on the same network as the TVs or they won't show up.</li>
+      <li><b>Tap Copy link</b> above.</li>
+      <li><b>Open URLCast</b> on your iPhone. It looks like this:
+        <img src="/tv-help/urlcast-home.jpg" alt="iPhone home screen with the URLCast app circled" loading="lazy"></li>
+      <li><b>Paste the link</b> into the address bar at the top of URLCast and tap Go. The Gauntlet lobby page loads.</li>
+      <li><b>Tap the Cast button</b> in URLCast and pick the TV that went out.</li>
+      <li><b>On the TV remote, press Select</b> to go full screen.</li>
+      <li><b>Close URLCast.</b> The TV keeps playing on its own.</li>
+    </ol>
+    <p class="tvnote">No URLCast? <a href="${URLCAST_STORE}" target="_blank" rel="noopener">Get it free on the App Store</a>.
+      TV not in the list? Check the Wi-Fi first, then turn the TV off and on.</p>
+    <button class="primary" onclick="dlg.close()" style="width:100%;margin-top:14px;padding:13px;border:0;border-radius:999px;background:var(--grad,var(--blue));color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em;cursor:pointer">Done</button>`;
+  $('#dlg').showModal();
+  $('#tv-copy').onclick = async () => {
+    const b = $('#tv-copy'), f = $('#tv-url');
+    try { await navigator.clipboard.writeText(TV_CAST_URL); }
+    catch { f.focus(); f.select(); f.setSelectionRange(0, 999); document.execCommand('copy'); }
+    b.textContent = 'Copied ✓'; b.classList.add('ok');
+    setTimeout(() => { b.textContent = 'Copy link'; b.classList.remove('ok'); }, 2500);
+  };
 }
 
 async function loadScreen(fresh) {
@@ -1448,6 +1514,7 @@ function renderScreen() {
 $('#pane-workout').addEventListener('click', e => {
   if (e.target.closest('#scr-toggle')) { tv.open = !tv.open; renderScreen(); }
   else if (e.target.closest('#scr-recheck')) loadScreen(true);
+  else if (e.target.closest('#tv-setup')) openTvSetup();
 });
   
   
