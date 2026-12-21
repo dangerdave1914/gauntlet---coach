@@ -50,6 +50,18 @@ function faqText() {
   } catch { return ''; }
 }
 
+/** The full studio knowledge base (agent/knowledge.md), read whole on every
+ *  draft. Re-read when the file changes, which on App Platform means each deploy. */
+const KNOWLEDGE_FILE = path.join(__dirname, 'agent', 'knowledge.md');
+let kbCache = { at: 0, text: '' };
+function knowledgeText() {
+  try {
+    const st = fs.statSync(KNOWLEDGE_FILE);
+    if (st.mtimeMs !== kbCache.at) kbCache = { at: st.mtimeMs, text: fs.readFileSync(KNOWLEDGE_FILE, 'utf8').trim() };
+    return kbCache.text;
+  } catch { return ''; }
+}
+
 const TAB = 'Texts';
 const HEADERS = ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note'];
 const C = Object.fromEntries(HEADERS.map((h, i) => [h, i]));
@@ -165,7 +177,7 @@ module.exports = function mountTexts(app, deps) {
     catch (e) { console.error('agent schedule:', e.message); }
 
     const system = [
-      'You draft text-message replies for the front desk of Gauntlet Fitness, a Muay Thai and Jiu-Jitsu gym in Birmingham, Alabama.',
+      'You draft text-message replies for the front desk of Gauntlet Fitness, a coach-led kickboxing and strength fitness studio in Homewood (Birmingham), Alabama.',
       'A staff member reviews every draft before it is sent, so write the reply you would want them to approve.',
       'Rules:',
       '- Plain SMS: one to three short sentences, friendly and direct, no emojis unless the member used them, no markdown.',
@@ -176,6 +188,7 @@ module.exports = function mountTexts(app, deps) {
       'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
       schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
       promoBlock,
+      knowledgeText() ? `\nGauntlet knowledge base (the studio's facts, prices, policies, stock answers and judgment rules; use it). It was written for an agent that sends on its own, but here staff approve every draft: where it says to "check with the team" on a fact you don't have, write the full reply with a [bracketed placeholder] for that fact and name it in the note, instead of a vague holding reply. Its intent labels, lead stages, source notes and owner checklist are internal; never put them in a reply. Live promotions come from the promotions list above, not from this document.\n\n${knowledgeText()}` : '',
       faqText() ? `\nGauntlet playbook (approved facts and stock answers; use these):\n${faqText()}` : '',
       precedents.length ? `\nPast replies the Gauntlet team approved. Match their tone, length and judgment, and where staff changed a draft, learn from what they changed. Do NOT reuse dates, times or facts from these; they may be out of date. Use the schedule and directives for facts.\n\n${precedents.join('\n\n')}` : '',
       directives ? `\nStanding directives from the owners (follow these; they override the schedule above if they conflict):\n${directives}` : '',
