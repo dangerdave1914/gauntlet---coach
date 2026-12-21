@@ -270,6 +270,33 @@ First run: after setting `MT_API_KEY`, open
 only (no member data), which shows whether the date and class_session filters
 took and what Mariana Tek actually calls each field.
 
+## Texts (Quo)
+
+Member texts to the gym's Quo number land on the **Texts** tab with a draft
+reply from the agent. **Nothing is sent until someone taps Approve & send.**
+Redraft takes a one-off instruction ("tell her the 6pm is cancelled").
+Agent directives are standing rules used on every draft (holiday hours,
+promos not to mention yet). Every text is a row on the **Texts** tab in
+Master Control, and each new one emails `NOTIFY_TO`.
+
+STOP (and unsubscribe, cancel, quit…) marks the member opted out; the server
+refuses to text them until they reply START.
+
+Setup:
+1. Quo → Settings → API → create a key → `QUO_API_KEY` (Encrypt).
+2. `QUO_FROM` = the number to send from, as `+1XXXXXXXXXX` (the temporary
+   number while the port runs; switch it to the gym number once ported).
+3. Quo → Settings → Webhooks → new webhook, event **message.received**,
+   URL `https://<app>/api/quo/webhook`. Copy its signing secret →
+   `QUO_WEBHOOK_SECRET` (Encrypt). Without it every webhook is refused.
+4. `ANTHROPIC_API_KEY` (Encrypt) for drafts. Without it texts still queue,
+   just with no draft. `AGENT_MODEL` overrides the model.
+5. `TEXTERS` = who sees and answers texts (defaults to `ANNOUNCERS`).
+
+The top of the Texts tab shows ✓/✗ for Quo, webhook and agent, so a missing
+variable is visible at a glance. Texting real members needs Quo's US carrier
+registration done first.
+
 ## Known gaps
 
 - Coaches identify themselves by typed email at intake. Nothing stops someone

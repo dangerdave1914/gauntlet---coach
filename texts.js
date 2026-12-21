@@ -1,0 +1,271 @@
+/**
+ * Gauntlet Coach — member texting (Quo) with an approval queue.
+ *
+ * Flow:
+ *   1. A member texts the gym's Quo number. Quo POSTs message.received to
+ *      /api/quo/webhook. The signature is checked, the text is saved as a row
+ *      on the "Texts" tab in Master Control, and NOTIFY_TO gets an email.
+ *   2. The agent (Claude) reads that member's recent thread plus the
+ *      directives Paul/Kendall set, and writes a DRAFT onto the row.
+ *   3. Someone on TEXTERS opens the Texts tab in the app, edits if needed,
+ *      and taps Approve & send. Only then does anything go out, from the gym
+ *      number, through Quo's API. "Redraft" asks the agent again with a
+ *      one-off instruction ("tell her the 6pm is cancelled").
+ *
+ * Nothing is ever sent without a person approving it.
+ *
+ * Env vars:
+ *   QUO_API_KEY          Quo API key (Settings → API). Mark Encrypt.
+ *   QUO_FROM             the sending number: its PN… id, or +1XXXXXXXXXX
+ *   QUO_WEBHOOK_SECRET   signing secret shown when you create the webhook. Mark Encrypt.
+ *   ANTHROPIC_API_KEY    for the drafting agent. Mark Encrypt. Without it,
+ *                        texts still land in the queue, just with no draft.
+ *   AGENT_MODEL          optional, default claude-sonnet-5-5
+ *   TEXTERS              who can see and answer texts. Defaults to ANNOUNCERS.
+ */
+
+const crypto = require('crypto');
+
+const TAB = 'Texts';
+const HEADERS = ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note'];
+const C = Object.fromEntries(HEADERS.map((h, i) => [h, i]));
+const COL = i => String.fromCharCode(65 + i);
+
+const QUO_API = 'https://api.openphone.com/v1';
+const STOP_RE = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout|opt out)\s*[.!]*\s*$/i;
+const START_RE = /^\s*(start|unstop|yes)\s*[.!]*\s*$/i;
+const DIRECTIVES_KEY = 'TextDirectives';
+
+module.exports = function mountTexts(app, deps) {
+  const { appendRow, updateRange, readTab, tabNames, writeSetting, getSettings, sheet, emails } = deps;
+  const TEXTERS = emails(process.env.TEXTERS).length ? emails(process.env.TEXTERS) : deps.ANNOUNCERS;
+  const canText = email => TEXTERS.includes(String(email || '').toLowerCase().trim());
+
+  /* ------------------------------------------------------------ storage */
+
+  async function ensureTab() {
+    const tabs = await tabNames(sheet);
+    // The bridge's append creates a missing tab; the header goes in first so
+    // this works even before Code.gs is redeployed with the Texts headers.
+    if (!tabs.includes(TAB)) await appendRow(sheet, TAB, HEADERS);
+  }
+
+  async function rows() {
+    return (await readTab(sheet, TAB)).map((r, i) => {
+      const o = { row: i + 2 };
+      HEADERS.forEach((h, j) => { o[h] = String(r[j] ?? ''); });
+      return o;
+    }).filter(o => o.ID || o.Message);
+  }
+
+  async function setCells(row, values) {   // values: { Header: value }
+    for (const [h, v] of Object.entries(values)) {
+      await updateRange(sheet, TAB, `${COL(C[h])}${row}`, [[v]]);
+    }
+  }
+
+  const now = () => new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' });
+  const digits = p => String(p || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  const pretty = p => { const d = digits(p); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p; };
+
+  function optedOut(all, phone) {
+    const mine = all.filter(r => digits(r.From) === digits(phone));
+    const lastStop = Math.max(-1, ...mine.map((r, i) => (STOP_RE.test(r.Message) ? i : -1)));
+    const lastStart = Math.max(-1, ...mine.map((r, i) => (START_RE.test(r.Message) ? i : -1)));
+    return lastStop > lastStart;
+  }
+
+  /* ---------------------------------------------------------- the agent */
+
+  async function draftFor(all, row, hint = '') {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key) return { reply: '', note: 'No ANTHROPIC_API_KEY set, so no draft. Write the reply yourself.' };
+
+    const thread = all.filter(r => digits(r.From) === digits(row.From) && r.row <= row.row).slice(-8);
+    const history = thread.map(r =>
+      `Member (${r.Received}): ${r.Message}` + (r.Reply ? `\nGauntlet (${r['Sent At']}): ${r.Reply}` : '')).join('\n');
+    const directives = (getSettings()[DIRECTIVES_KEY] || '').trim();
+
+    const system = [
+      'You draft text-message replies for the front desk of Gauntlet Fitness, a Muay Thai and Jiu-Jitsu gym in Birmingham, Alabama.',
+      'A staff member reviews every draft before it is sent, so write the reply you would want them to approve.',
+      'Rules:',
+      '- Plain SMS: one to three short sentences, friendly and direct, no emojis unless the member used them, no markdown.',
+      '- Sign off as "– Gauntlet" only on the first reply in a thread.',
+      '- Never invent facts: class times, prices, billing amounts, policies or promises you were not given. If the reply needs one, write the reply with a [bracketed placeholder] and say so in the note.',
+      '- Billing, refunds, cancellations, injuries, complaints or anything sensitive: draft a short, warm holding reply and flag it for a human.',
+      '- Do not ask for card numbers or passwords, ever.',
+      'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
+      directives ? `\nStanding directives from the owners (follow these):\n${directives}` : '',
+    ].join('\n');
+
+    const user = `Conversation so far:\n${history}\n\nDraft a reply to the member's latest message.` +
+      (hint ? `\n\nInstruction from staff for this reply: ${hint}` : '');
+
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.AGENT_MODEL || 'claude-sonnet-5-5',
+        max_tokens: 400, system, messages: [{ role: 'user', content: user }],
+      }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return { reply: '', note: 'Agent error: ' + (d.error && d.error.message || r.status) };
+    const text = (d.content || []).map(c => c.text || '').join('').trim();
+    try {
+      const j = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim());
+      return { reply: String(j.reply || ''), note: (j.needs_human ? 'NEEDS HUMAN · ' : '') + String(j.note || '') };
+    } catch {
+      return { reply: text, note: 'Agent answered without the expected format; check the draft.' };
+    }
+  }
+
+  async function draftRow(row, hint) {
+    const all = await rows();
+    const r = all.find(x => x.row === row);
+    if (!r) throw new Error('That text is gone from the sheet.');
+    const d = await draftFor(all, r, hint);
+    await setCells(row, { Draft: d.reply, 'Agent Note': d.note, Status: d.reply ? 'Draft ready' : 'Needs reply' });
+    return d;
+  }
+
+  /* ------------------------------------------------------------- Quo API */
+
+  async function quoSend(to, content) {
+    const key = process.env.QUO_API_KEY, from = process.env.QUO_FROM;
+    if (!key || !from) throw new Error('QUO_API_KEY and QUO_FROM must be set to send.');
+    const r = await fetch(`${QUO_API}/messages`, {
+      method: 'POST',
+      headers: { Authorization: key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, from, to: [to] }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error('Quo refused the send: ' + (d.message || d.error || JSON.stringify(d).slice(0, 200)));
+    return d;
+  }
+
+  /** Quo signs webhooks as "hmac;1;<timestamp>;<base64 sig>" over
+   *  `${timestamp}.${raw body}`, keyed with the base64-decoded secret. */
+  function verified(req) {
+    const secret = process.env.QUO_WEBHOOK_SECRET;
+    if (!secret) return false;
+    const header = String(req.get('openphone-signature') || req.get('quo-signature') || '');
+    const [scheme, , ts, sig] = header.split(';');
+    if (scheme !== 'hmac' || !ts || !sig) return false;
+    const want = crypto.createHmac('sha256', Buffer.from(secret, 'base64'))
+      .update(`${ts}.${req.body.toString('utf8')}`).digest('base64');
+    const a = Buffer.from(want), b = Buffer.from(sig);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  /* -------------------------------------------------------------- routes */
+
+  // Quo retries on anything but a fast 2xx, so answer first, then draft.
+  const seen = new Set();
+  app.post('/api/quo/webhook', async (req, res) => {
+    if (!verified(req)) {
+      console.error('quo webhook: bad or missing signature');
+      return res.status(401).send('bad signature');
+    }
+    res.status(200).send('ok');
+
+    try {
+      const evt = JSON.parse(req.body.toString('utf8'));
+      if (evt.type !== 'message.received') return;
+      const m = (evt.data && evt.data.object) || {};
+      const id = String(m.id || evt.id || '');
+      const body = String(m.text ?? m.body ?? m.content ?? '').trim();
+      const from = String(m.from || '');
+      if (!from || (!body && !(m.media || []).length)) return;
+      if (id && seen.has(id)) return;
+      if (id) seen.add(id);
+
+      await ensureTab();
+      const before = await rows();
+      if (id && before.some(r => r.ID === id)) return;   // retried after a restart
+
+      const msg = body || '[photo]';
+      const stop = STOP_RE.test(msg);
+      await appendRow(sheet, TAB,
+        [id, now(), from, msg, stop ? 'Opted out' : 'New', '', '', '', '', stop ? 'Member opted out. Do not text them.' : ''],
+        { subject: `New text from ${pretty(from)}`,
+          body: `${msg}\n\nOpen the Gauntlet app → Texts to see the agent's draft and approve a reply.` });
+
+      if (stop) return;
+      const after = await rows();
+      const mine = after.filter(r => r.ID === id || (!id && r.From === from && r.Message === msg)).pop();
+      if (mine) await draftRow(mine.row);
+    } catch (e) {
+      console.error('quo webhook handling failed:', e.message);
+    }
+  });
+
+  app.get('/api/texts', async (req, res) => {
+    if (!canText(req.query.email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
+    try {
+      const all = await rows();
+      res.json({
+        texts: all.reverse().slice(0, 100).map(r => ({
+          row: r.row, received: r.Received, from: r.From, fromPretty: pretty(r.From),
+          message: r.Message, status: r.Status, draft: r.Draft, reply: r.Reply,
+          by: r['Handled By'], sentAt: r['Sent At'], note: r['Agent Note'],
+          optedOut: optedOut(all, r.From),
+        })),
+        directives: getSettings()[DIRECTIVES_KEY] || '',
+        ready: {
+          quo: !!(process.env.QUO_API_KEY && process.env.QUO_FROM),
+          webhook: !!process.env.QUO_WEBHOOK_SECRET,
+          agent: !!process.env.ANTHROPIC_API_KEY,
+        },
+      });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/texts/redraft', async (req, res) => {
+    if (!canText(req.body.email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
+    try {
+      const d = await draftRow(Number(req.body.row), String(req.body.hint || '').slice(0, 500));
+      res.json({ ok: true, draft: d.reply, note: d.note });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/texts/send', async (req, res) => {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!canText(email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
+    try {
+      const text = String(req.body.text || '').trim();
+      if (!text) return res.status(400).json({ error: 'The reply is empty.' });
+      if (text.length > 1600) return res.status(400).json({ error: 'Too long for one text (1,600 characters max).' });
+      const all = await rows();
+      const r = all.find(x => x.row === Number(req.body.row));
+      if (!r) return res.status(404).json({ error: 'That text is gone from the sheet.' });
+      if (r.Status === 'Sent') return res.status(409).json({ error: 'Already answered.' });
+      if (optedOut(all, r.From)) return res.status(409).json({ error: 'This member texted STOP. They can\'t be texted until they reply START.' });
+
+      await quoSend(r.From, text);
+      await setCells(r.row, { Status: 'Sent', Reply: text, 'Handled By': email.split('@')[0], 'Sent At': now() });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/texts/dismiss', async (req, res) => {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!canText(email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
+    try {
+      await setCells(Number(req.body.row), { Status: 'No reply needed', 'Handled By': email.split('@')[0] });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/texts/directives', async (req, res) => {
+    if (!canText(req.body.email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
+    try {
+      await writeSetting(DIRECTIVES_KEY, String(req.body.text || '').slice(0, 2000));
+      await deps.refreshSettings();
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  return { canText };
+};
