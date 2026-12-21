@@ -202,17 +202,23 @@ module.exports = function mountTexts(app, deps) {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model: process.env.AGENT_MODEL || 'claude-sonnet-5-5',
-        max_tokens: 400, system, messages: [{ role: 'user', content: user }],
+        max_tokens: Number(process.env.AGENT_MAX_TOKENS) || 1500, system, messages: [{ role: 'user', content: user }],
       }),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return { reply: '', note: 'Agent error: ' + (d.error && d.error.message || r.status) };
-    const text = (d.content || []).map(c => c.text || '').join('').trim();
+    const text = (d.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('').trim();
+    if (!text) {
+      console.error('agent empty reply:', d.stop_reason, JSON.stringify(d.content || []).slice(0, 300));
+      return { reply: '', note: `Agent returned no text (stop: ${d.stop_reason || 'unknown'}, model: ${d.model || '?'}). Write this one yourself and tell David.` };
+    }
+    // Pull the JSON object out even if the model wrapped it in prose or a code fence.
+    const start = text.indexOf('{'), end = text.lastIndexOf('}');
     try {
-      const j = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim());
+      const j = JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
       return { reply: String(j.reply || ''), note: (j.needs_human ? 'NEEDS HUMAN · ' : '') + String(j.note || '') };
     } catch {
-      return { reply: text, note: 'Agent answered without the expected format; check the draft.' };
+      return { reply: text, note: `Agent answered without the expected format (stop: ${d.stop_reason || 'unknown'}); check the draft.` };
     }
   }
 
