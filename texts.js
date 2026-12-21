@@ -59,6 +59,8 @@ const QUO_API = 'https://api.openphone.com/v1';
 const STOP_RE = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout|opt out)\s*[.!]*\s*$/i;
 const START_RE = /^\s*(start|unstop|yes)\s*[.!]*\s*$/i;
 const DIRECTIVES_KEY = 'TextDirectives';
+const PROMO_TAB = 'Promos';
+const PROMO_HEADERS = ['Name', 'Details', 'Active', 'Starts', 'Ends', 'Updated By', 'Updated At'];
 // How many past approved replies the agent reads as precedent on each draft.
 const PRECEDENT_EDITED = Number(process.env.AGENT_PRECEDENT_EDITED) || 10;
 const PRECEDENT_ASIS = Number(process.env.AGENT_PRECEDENT_ASIS) || 5;
@@ -75,6 +77,37 @@ module.exports = function mountTexts(app, deps) {
     // The bridge's append creates a missing tab; the header goes in first so
     // this works even before Code.gs is redeployed with the Texts headers.
     if (!tabs.includes(TAB)) await appendRow(sheet, TAB, HEADERS);
+  }
+
+  /* ------------------------------------------------------------ promos */
+
+  async function promos() {
+    return (await readTab(sheet, PROMO_TAB)).map((r, i) => ({
+      row: i + 2, name: String(r[0] || '').trim(), details: String(r[1] || '').trim(),
+      active: /^(yes|true|active|on|1)$/i.test(String(r[2] || '').trim()),
+      starts: String(r[3] || '').trim(), ends: String(r[4] || '').trim(),
+      by: String(r[5] || ''), at: String(r[6] || ''),
+    })).filter(p => p.name || p.details);
+  }
+
+  const gymDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+  const isoOf = v => { if (!v) return ''; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    const d = new Date(v); return isNaN(d) ? '' : d.toISOString().slice(0, 10); };
+  /** Live = switched on AND inside its dates (blank dates don't limit it). */
+  function promoLive(p, today = gymDay()) {
+    const s = isoOf(p.starts), e = isoOf(p.ends);
+    return p.active && (!s || s <= today) && (!e || e >= today);
+  }
+
+  async function promoText() {
+    const list = await promos();
+    const live = list.filter(p => promoLive(p));
+    const off = list.filter(p => !promoLive(p)).slice(-10);
+    const fmt = p => `- ${p.name}${p.ends ? ` (through ${p.ends})` : ''}: ${p.details}`;
+    let out = '';
+    if (live.length) out += `\nACTIVE PROMOTIONS. Mention one only when it fits the question or the person sounds new or interested; at most one per reply. State its terms exactly as written, and never invent a discount, price or deadline:\n${live.map(fmt).join('\n')}`;
+    if (off.length) out += `\nINACTIVE PROMOTIONS. Do NOT offer these. If someone asks about one (e.g. they saw an old ad), say it isn't running right now, mention a current promotion if one fits, and flag for a human:\n${off.map(p => `- ${p.name}`).join('\n')}`;
+    return out;
   }
 
   async function rows() {
@@ -125,6 +158,8 @@ module.exports = function mountTexts(app, deps) {
       ...asIs.map(r => `Member: ${r.Message}\nApproved and sent as drafted: ${r.Reply}`),
       ...sent.filter(r => !r.Draft.trim()).slice(-3).map(r => `Member: ${r.Message}\nStaff wrote and sent: ${r.Reply}`),
     ];
+    let promoBlock = '';
+    try { promoBlock = await promoText(); } catch (e) { console.error('agent promos:', e.message); }
     let schedule = '';
     try { schedule = deps.classSchedule ? await deps.classSchedule(8) : ''; }
     catch (e) { console.error('agent schedule:', e.message); }
@@ -140,6 +175,7 @@ module.exports = function mountTexts(app, deps) {
       '- Do not ask for card numbers or passwords, ever.',
       'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
       schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
+      promoBlock,
       faqText() ? `\nGauntlet playbook (approved facts and stock answers; use these):\n${faqText()}` : '',
       precedents.length ? `\nPast replies the Gauntlet team approved. Match their tone, length and judgment, and where staff changed a draft, learn from what they changed. Do NOT reuse dates, times or facts from these; they may be out of date. Use the schedule and directives for facts.\n\n${precedents.join('\n\n')}` : '',
       directives ? `\nStanding directives from the owners (follow these; they override the schedule above if they conflict):\n${directives}` : '',
@@ -299,6 +335,7 @@ module.exports = function mountTexts(app, deps) {
           optedOut: optedOut(all, r.From),
         })),
         directives: getSettings()[DIRECTIVES_KEY] || '',
+        promos: (await promos()).map(p => ({ ...p, live: promoLive(p) })).reverse(),
         ready: {
           quo: !!(process.env.QUO_API_KEY && process.env.QUO_FROM),
           webhook: !!process.env.QUO_WEBHOOK_SECRET,
@@ -340,6 +377,38 @@ module.exports = function mountTexts(app, deps) {
     if (!canText(email)) return res.status(403).json({ error: 'Texts are for the front desk team.' });
     try {
       await setCells(Number(req.body.row), { Status: 'No reply needed', 'Handled By': email.split('@')[0] });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/promos', async (req, res) => {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!canText(email)) return res.status(403).json({ error: 'Promos are for the front desk team.' });
+    try {
+      const name = String(req.body.name || '').trim().slice(0, 120);
+      const details = String(req.body.details || '').trim().slice(0, 1500);
+      if (!name) return res.status(400).json({ error: 'Give the promo a name.' });
+      if (!details) return res.status(400).json({ error: 'Write out the offer and its terms. That\'s what the agent will tell people.' });
+      const starts = isoOf(String(req.body.starts || '')), ends = isoOf(String(req.body.ends || ''));
+      if (starts && ends && ends < starts) return res.status(400).json({ error: 'The end date is before the start date.' });
+      const rowVals = [name, details, req.body.active ? 'Yes' : 'No', starts, ends, email.split('@')[0], now()];
+      const tabs = await tabNames(sheet);
+      if (!tabs.includes(PROMO_TAB)) await appendRow(sheet, PROMO_TAB, PROMO_HEADERS);
+      const row = Number(req.body.row);
+      if (row > 1) await updateRange(sheet, PROMO_TAB, `A${row}:G${row}`, [rowVals]);
+      else await appendRow(sheet, PROMO_TAB, rowVals);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  app.post('/api/promos/toggle', async (req, res) => {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    if (!canText(email)) return res.status(403).json({ error: 'Promos are for the front desk team.' });
+    try {
+      const row = Number(req.body.row);
+      if (!(row > 1)) return res.status(400).json({ error: 'Which promo?' });
+      await updateRange(sheet, PROMO_TAB, `C${row}`, [[req.body.active ? 'Yes' : 'No']]);
+      await updateRange(sheet, PROMO_TAB, `F${row}:G${row}`, [[email.split('@')[0], now()]]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
