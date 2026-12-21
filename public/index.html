@@ -753,6 +753,19 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
 .tx-card .acts .go{background:var(--blue);border-color:var(--blue);color:#fff}
 .tx-pill{font:600 calc(11px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;padding:2px 8px;border-radius:999px;background:rgba(61,139,255,.16);color:var(--blue)}
 .tx-pill.warn{background:rgba(242,180,65,.18);color:var(--warn)}
+.tab .tab-2l{display:inline-block;line-height:.95;font-size:.82em;vertical-align:middle;margin:-4px 0}
+.pr-card{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px}
+.pr-card.off{opacity:.6}
+.pr-card h3{margin:0 0 4px;font-size:calc(16px * var(--fs))}
+.pr-card p{margin:0 0 6px;font-size:calc(14px * var(--fs));white-space:pre-wrap}
+.pr-card .meta{font-size:calc(12px * var(--fs));color:var(--chalk);margin-bottom:6px}
+.pr-card .acts{display:flex;gap:6px;flex-wrap:wrap}
+.pr-card .acts button,.pr-new{border:1px solid var(--line);background:transparent;color:var(--white);border-radius:999px;padding:8px 12px;font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em;cursor:pointer}
+.pr-card .acts .on{background:var(--blue);border-color:var(--blue);color:#fff}
+.pr-new{width:100%;margin-bottom:12px}
+.pr-form input,.pr-form textarea{width:100%;margin:4px 0}
+.pr-form .row2{display:flex;gap:8px}
+.pr-form label{font-size:calc(12px * var(--fs));color:var(--chalk)}
 .tx-ready{font-size:calc(12px * var(--fs));color:var(--chalk);margin-bottom:10px}
 </style>
 </head>
@@ -839,7 +852,7 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
   <button class="tab" role="tab" aria-selected="false" data-pane="2">Schedule</button>
   <button class="tab" role="tab" aria-selected="false" data-pane="3">Members</button>
   <button class="tab" role="tab" aria-selected="false" data-pane="4">News</button>
-  <button class="tab" role="tab" aria-selected="false" data-pane="5">Texts</button>
+  <button class="tab" role="tab" aria-selected="false" data-pane="5"><span class="tab-2l">Texts &amp;<br>Promos</span></button>
 </div>
 
 <main id="main">
@@ -1789,7 +1802,37 @@ $('#btn-post').addEventListener('click', () => {
  * Member texts land here with the agent's draft. Nothing goes out until
  * someone taps Approve & send. Redraft asks the agent again with an
  * instruction. Directives are standing rules the agent follows on every draft. */
-const tx = { list: [], directives: '', ready: null, loaded: false, error: '', timer: null };
+const tx = { list: [], directives: '', promos: [], editing: null, ready: null, loaded: false, error: '', timer: null };
+
+function promoForm(p) {
+  p = p || { row: 0, name: '', details: '', starts: '', ends: '', active: true };
+  return `<div class="compose pr-form" data-row="${p.row || 0}">
+    <input type="text" class="pr-name" placeholder="Promo name, e.g. New Year: first month $49" value="${esc(p.name)}">
+    <textarea class="pr-details" placeholder="The offer and every stipulation, exactly as the agent should state it. Who qualifies, what it costs, how to claim it, when it ends.">${esc(p.details)}</textarea>
+    <div class="row2">
+      <div style="flex:1"><label>Starts (optional)</label><input type="date" class="pr-starts" value="${esc(p.starts)}"></div>
+      <div style="flex:1"><label>Ends (optional)</label><input type="date" class="pr-ends" value="${esc(p.ends)}"></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" class="pr-active" style="width:auto" ${p.active ? 'checked' : ''}> Active: the agent can offer it</label>
+    <div class="row2"><button class="send" data-pr="save">Save promo</button><button class="pr-new" style="width:auto;margin:0" data-pr="cancel">Cancel</button></div>
+    <div class="err"></div>
+  </div>`;
+}
+
+function promosHtml() {
+  const list = tx.promos || [];
+  const card = p => tx.editing === p.row ? promoForm(p) : `<div class="pr-card ${p.live ? '' : 'off'}" data-row="${p.row}">
+      <h3>${esc(p.name)}</h3>
+      <div class="meta">${p.live ? 'Live: the agent is offering this' : p.active ? 'On, but outside its dates' : 'Inactive: the agent won\'t offer it'}${p.starts || p.ends ? ` · ${esc(p.starts || '…')} → ${esc(p.ends || '…')}` : ''}${p.by ? ` · ${esc(p.by)}` : ''}</div>
+      <p>${esc(p.details)}</p>
+      <div class="acts">
+        <button class="${p.active ? 'on' : ''}" data-pr="toggle" data-active="${p.active ? 0 : 1}">${p.active ? 'Active ✓' : 'Set active'}</button>
+        <button data-pr="edit">Edit</button>
+      </div><div class="err"></div></div>`;
+  return `<h2 class="sec">Promos</h2>
+    ${tx.editing === 0 ? promoForm() : '<button class="pr-new" data-pr="new">+ New promo</button>'}
+    ${list.length ? list.map(card).join('') : '<p class="empty">No promos yet. Add one, and while it\'s active the agent will offer it when it fits.</p>'}`;
+}
 
 function txHtml() {
   if (!me.canText) return '<p class="empty">Member texts are for the front desk team.</p>';
@@ -1827,6 +1870,7 @@ function txHtml() {
   };
   return `${ready}<h2 class="sec">Waiting on you (${open.length})</h2>
     ${open.length ? open.map(card).join('') : '<p class="empty">Nothing waiting. New texts show up here with a draft.</p>'}
+    ${promosHtml()}
     ${dir}
     <h2 class="sec">Recent</h2>${done.length ? done.map(card).join('') : '<p class="empty">No answered texts yet.</p>'}`;
 }
@@ -1835,6 +1879,8 @@ function renderTexts() {
   const el = $('#pane-texts');
   // Don't wipe a reply someone is typing when the 30-second refresh lands.
   if (el.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+  if (tx.editing !== null && !renderTexts.force) return;   // don't wipe a promo mid-edit
+  renderTexts.force = false;
   el.innerHTML = txHtml();
 }
 
@@ -1844,7 +1890,7 @@ async function loadTexts() {
     const r = await fetch(`/api/texts?email=${encodeURIComponent(identity())}`);
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || `Server returned ${r.status}`);
-    Object.assign(tx, { list: d.texts || [], directives: d.directives || '', ready: d.ready, loaded: true, error: '' });
+    Object.assign(tx, { list: d.texts || [], directives: d.directives || '', promos: d.promos || [], ready: d.ready, loaded: true, error: '' });
   } catch (e) { tx.error = 'Couldn\'t load texts: ' + e.message; }
   renderTexts();
 }
@@ -1856,6 +1902,31 @@ function startTexts() {
 }
 
 $('#pane-texts').addEventListener('click', async e => {
+  const pb = e.target.closest('[data-pr]');
+  if (pb) {
+    const act = pb.dataset.pr, box = pb.closest('.pr-card, .pr-form');
+    const err = box && box.querySelector('.err'); if (err) err.textContent = '';
+    const rerender = () => { renderTexts.force = true; renderTexts(); };
+    if (act === 'new') { tx.editing = 0; return rerender(); }
+    if (act === 'cancel') { tx.editing = null; return rerender(); }
+    if (act === 'edit') { tx.editing = Number(box.dataset.row); return rerender(); }
+    pb.disabled = true;
+    try {
+      let url, body = { email: identity(), row: Number(box.dataset.row) };
+      if (act === 'toggle') { url = '/api/promos/toggle'; body.active = pb.dataset.active === '1'; }
+      else {
+        url = '/api/promos';
+        Object.assign(body, { name: box.querySelector('.pr-name').value, details: box.querySelector('.pr-details').value,
+          starts: box.querySelector('.pr-starts').value, ends: box.querySelector('.pr-ends').value,
+          active: box.querySelector('.pr-active').checked });
+      }
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error);
+      tx.editing = null; document.activeElement && document.activeElement.blur();
+      renderTexts.force = true; await loadTexts();
+    } catch (x) { if (err) err.textContent = x.message; pb.disabled = false; }
+    return;
+  }
   if (e.target.closest('#tx-dir-save')) {
     const b = e.target.closest('#tx-dir-save'); b.disabled = true; b.textContent = 'Saving…';
     try {

@@ -45,6 +45,7 @@ const LOGS = {
   // month-tab is "live" when a scheduler wants to override the calendar guess.
   Settings:      ['Key', 'Value'],
   // Member texts from Quo and the agent's drafts (texts.js).
+  Promos:        ['Name', 'Details', 'Active', 'Starts', 'Ends', 'Updated By', 'Updated At'],
   Texts:         ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note'],
 };
 
