@@ -145,18 +145,59 @@ module.exports = function mountTexts(app, deps) {
     return d;
   }
 
-  /** Quo signs webhooks as "hmac;1;<timestamp>;<base64 sig>" over
-   *  `${timestamp}.${raw body}`, keyed with the base64-decoded secret. */
-  function verified(req) {
-    const secret = process.env.QUO_WEBHOOK_SECRET;
-    if (!secret) return false;
-    const header = String(req.get('openphone-signature') || req.get('quo-signature') || '');
-    const [scheme, , ts, sig] = header.split(';');
-    if (scheme !== 'hmac' || !ts || !sig) return false;
-    const want = crypto.createHmac('sha256', Buffer.from(secret, 'base64'))
-      .update(`${ts}.${req.body.toString('utf8')}`).digest('base64');
-    const a = Buffer.from(want), b = Buffer.from(sig);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const keyBytes = secret => Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
+  const same = (x, y) => { const a = Buffer.from(x), b = Buffer.from(y); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+  const fresh = ts => Math.abs(Date.now() / 1000 - Number(ts) / (Number(ts) > 1e12 ? 1000 : 1)) <= 300;
+
+  /** Two generations of Quo webhook, both HMAC-SHA256 with base64 digests:
+   *   - Current (made in the Quo app or API version 2026-03-30): headers
+   *     webhook-id, webhook-timestamp, webhook-signature ("v1,<sig>" entries,
+   *     space-separated); signed content "{id}.{timestamp}.{raw body}"; secret
+   *     starts with whsec_ and the rest is base64.
+   *   - Legacy: openphone-signature "hmac;1;<ts>;<sig>" over "{ts}.{compact JSON}",
+   *     secret is plain base64.
+   *  QUO_WEBHOOK_SECRET may hold several secrets, comma-separated.
+   *  Returns '' when it checks out, or why it didn't. */
+  function whyRejected(req) {
+    const secrets = String(process.env.QUO_WEBHOOK_SECRET || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (!secrets.length) return 'QUO_WEBHOOK_SECRET is not set';
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+
+    const wid = req.get('webhook-id'), wts = req.get('webhook-timestamp'), wsig = req.get('webhook-signature');
+    if (wid && wts && wsig) {
+      const sigs = wsig.trim().split(/\s+/).map(e => e.split(',')).filter(e => e[0] === 'v1' && e[1]).map(e => e[1]);
+      if (!sigs.length) return 'webhook-signature has no v1 entries';
+      for (const secret of secrets) {
+        const want = crypto.createHmac('sha256', keyBytes(secret)).update(`${wid}.${wts}.${raw}`).digest('base64');
+        if (sigs.some(sig => same(want, sig))) return fresh(wts) ? '' : 'signature ok but timestamp is stale';
+      }
+      return 'signature mismatch: the whsec_ secret in DigitalOcean is not this webhook\'s, or was copied incompletely';
+    }
+
+    const header = String(req.get('openphone-signature') || '').trim();
+    if (!header) return `no signature headers (got: ${Object.keys(req.headers).join(', ')})`;
+    let compact = raw;
+    try { compact = JSON.stringify(JSON.parse(raw)); } catch { return 'body is not JSON'; }
+    const sigs = header.split(',').map(h => h.trim().split(';')).filter(p => p[0] === 'hmac' && p[2] && p[3]);
+    if (!sigs.length) return 'unexpected openphone-signature format';
+    for (const [, , ts, sig] of sigs) for (const secret of secrets) for (const body of new Set([raw, compact])) {
+      const want = crypto.createHmac('sha256', keyBytes(secret)).update(`${ts}.${body}`).digest('base64');
+      if (same(want, sig)) return fresh(ts) ? '' : 'signature ok but timestamp is stale';
+    }
+    return 'legacy signature mismatch: the secret in DigitalOcean is not this webhook\'s';
+  }
+
+  /** Pulls { id, from, text, media } out of either payload generation. */
+  function parseMessage(evt) {
+    const d = evt.data || {};
+    if (d.resource) {
+      const r = d.resource, c = d.context || {};
+      return { id: String(r.id || evt.id || ''), from: String(c.senderIdentifier || r.from || ''),
+        text: String(r.text ?? r.body ?? ''), media: r.media || [] };
+    }
+    const m = d.object || {};
+    return { id: String(m.id || evt.id || ''), from: String(m.from || ''),
+      text: String(m.text ?? m.body ?? m.content ?? ''), media: m.media || [] };
   }
 
   /* -------------------------------------------------------------- routes */
@@ -164,8 +205,9 @@ module.exports = function mountTexts(app, deps) {
   // Quo retries on anything but a fast 2xx, so answer first, then draft.
   const seen = new Set();
   app.post('/api/quo/webhook', async (req, res) => {
-    if (!verified(req)) {
-      console.error('quo webhook: bad or missing signature');
+    const why = whyRejected(req);
+    if (why) {
+      console.error('quo webhook rejected:', why);
       return res.status(401).send('bad signature');
     }
     res.status(200).send('ok');
@@ -173,11 +215,9 @@ module.exports = function mountTexts(app, deps) {
     try {
       const evt = JSON.parse(req.body.toString('utf8'));
       if (evt.type !== 'message.received') return;
-      const m = (evt.data && evt.data.object) || {};
-      const id = String(m.id || evt.id || '');
-      const body = String(m.text ?? m.body ?? m.content ?? '').trim();
-      const from = String(m.from || '');
-      if (!from || (!body && !(m.media || []).length)) return;
+      const m = parseMessage(evt);
+      const id = m.id, from = m.from, body = m.text.trim();
+      if (!from || (!body && !m.media.length)) return;
       if (id && seen.has(id)) return;
       if (id) seen.add(id);
 
