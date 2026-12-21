@@ -25,6 +25,30 @@
  */
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+/** The playbook (agent/faq.md): only entries with an answer are used.
+ *  Re-read when the file changes, which on App Platform means each deploy. */
+const FAQ_FILE = path.join(__dirname, 'agent', 'faq.md');
+let faqCache = { at: 0, text: '' };
+function faqText() {
+  try {
+    const st = fs.statSync(FAQ_FILE);
+    if (st.mtimeMs === faqCache.at) return faqCache.text;
+    const pairs = [];
+    let q = null;
+    for (const line of fs.readFileSync(FAQ_FILE, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*(Q|A):\s*(.*)$/);
+      if (!m) continue;
+      if (m[1] === 'Q') q = m[2].trim();
+      else if (q && m[2].trim()) { pairs.push(`Q: ${q}\nA: ${m[2].trim()}`); q = null; }
+      else q = null;
+    }
+    faqCache = { at: st.mtimeMs, text: pairs.join('\n\n') };
+    return faqCache.text;
+  } catch { return ''; }
+}
 
 const TAB = 'Texts';
 const HEADERS = ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note'];
@@ -35,6 +59,9 @@ const QUO_API = 'https://api.openphone.com/v1';
 const STOP_RE = /^\s*(stop|stopall|unsubscribe|cancel|end|quit|revoke|optout|opt out)\s*[.!]*\s*$/i;
 const START_RE = /^\s*(start|unstop|yes)\s*[.!]*\s*$/i;
 const DIRECTIVES_KEY = 'TextDirectives';
+// How many past approved replies the agent reads as precedent on each draft.
+const PRECEDENT_EDITED = Number(process.env.AGENT_PRECEDENT_EDITED) || 10;
+const PRECEDENT_ASIS = Number(process.env.AGENT_PRECEDENT_ASIS) || 5;
 
 module.exports = function mountTexts(app, deps) {
   const { appendRow, updateRange, readTab, tabNames, writeSetting, getSettings, sheet, emails } = deps;
@@ -85,6 +112,22 @@ module.exports = function mountTexts(app, deps) {
     const history = thread.map(r =>
       `Member (${r.Received}): ${r.Message}` + (r.Reply ? `\nGauntlet (${r['Sent At']}): ${r.Reply}` : '')).join('\n');
     const directives = (getSettings()[DIRECTIVES_KEY] || '').trim();
+    // Precedents: replies staff actually sent, from other members' threads.
+    // Edited drafts come first, because the difference between what the agent
+    // wrote and what a person sent is the lesson. Unedited approvals show the
+    // agent what "right" already looks like. Phone numbers never go in.
+    const sent = all.filter(r => r.Status === 'Sent' && r.Reply && r.Draft !== undefined &&
+      digits(r.From) !== digits(row.From));
+    const edited = sent.filter(r => r.Draft.trim() && r.Draft.trim() !== r.Reply.trim()).slice(-PRECEDENT_EDITED);
+    const asIs = sent.filter(r => r.Draft.trim() === r.Reply.trim()).slice(-PRECEDENT_ASIS);
+    const precedents = [...edited.map(r =>
+        `Member: ${r.Message}\nAgent drafted: ${r.Draft}\nStaff changed it and sent: ${r.Reply}`),
+      ...asIs.map(r => `Member: ${r.Message}\nApproved and sent as drafted: ${r.Reply}`),
+      ...sent.filter(r => !r.Draft.trim()).slice(-3).map(r => `Member: ${r.Message}\nStaff wrote and sent: ${r.Reply}`),
+    ];
+    let schedule = '';
+    try { schedule = deps.classSchedule ? await deps.classSchedule(8) : ''; }
+    catch (e) { console.error('agent schedule:', e.message); }
 
     const system = [
       'You draft text-message replies for the front desk of Gauntlet Fitness, a Muay Thai and Jiu-Jitsu gym in Birmingham, Alabama.',
@@ -96,7 +139,10 @@ module.exports = function mountTexts(app, deps) {
       '- Billing, refunds, cancellations, injuries, complaints or anything sensitive: draft a short, warm holding reply and flag it for a human.',
       '- Do not ask for card numbers or passwords, ever.',
       'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
-      directives ? `\nStanding directives from the owners (follow these):\n${directives}` : '',
+      schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
+      faqText() ? `\nGauntlet playbook (approved facts and stock answers; use these):\n${faqText()}` : '',
+      precedents.length ? `\nPast replies the Gauntlet team approved. Match their tone, length and judgment, and where staff changed a draft, learn from what they changed. Do NOT reuse dates, times or facts from these; they may be out of date. Use the schedule and directives for facts.\n\n${precedents.join('\n\n')}` : '',
+      directives ? `\nStanding directives from the owners (follow these; they override the schedule above if they conflict):\n${directives}` : '',
     ].join('\n');
 
     const user = `Conversation so far:\n${history}\n\nDraft a reply to the member's latest message.` +

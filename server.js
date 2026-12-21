@@ -134,6 +134,7 @@ const texts = require('./texts')(app, {
   writeSetting: (...a) => writeSetting(...a),
   getSettings: () => cache.settings || {},
   refreshSettings: async () => { cache.settings = await loadSettings(); },
+  classSchedule: (...a) => classScheduleText(...a),
   get ANNOUNCERS() { return ANNOUNCERS; },
 });
 
@@ -363,6 +364,34 @@ function mtSlot(date, x) {
     // hasn't made the swap yet, so payroll and the member app don't know.
     agreed: agreed && !x.instructors.some(n => sameCoach(n, agreed.to)) ? { from: agreed.from, to: agreed.to } : null,
   };
+}
+
+/** The next `n` days of classes as plain text for the texting agent: the same
+ *  live schedule the Schedule tab shows (Mariana Tek, plus closures from the
+ *  sheet). Coach names are left in, since members ask who's teaching. */
+async function classScheduleText(n = 8) {
+  // A failed sheet refresh shouldn't cost the agent Mariana Tek's schedule.
+  try { await warm(); } catch (e) { console.error('agent schedule warm:', e.message); }
+  const start = gymToday(), end = addDays(start, n - 1);
+  const live = await liveDays(start, end);
+  const lines = [];
+  for (let d = start; d <= end; d = addDays(d, 1)) {
+    const label = new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const dayClosed = (cache.events || []).find(e => e.date === d && /^closed$/i.test(e.kind) && !e.time);
+    if (dayClosed) { lines.push(`${label}: CLOSED (${dayClosed.title || 'gym closed'})`); continue; }
+    const slots = (live.days[d] || []).map(x => {
+      const off = x.cancelled || x.closed;
+      const name = x.klass || 'Class';
+      return `${x.time}${x.endTime ? '-' + x.endTime : ''} ${name}${x.coach ? ' (' + x.coach + ')' : ''}${off ? ' [CANCELLED]' : ''}`;
+    });
+    lines.push(`${label}: ${slots.length ? slots.join('; ') : 'no classes scheduled'}`);
+  }
+  // An empty week means the read failed, not that the gym is shut: better no
+  // schedule (agent flags a human) than one that says "no classes".
+  if (!Object.values(live.days).some(l => l && l.length)) return '';
+  const src = live.source === 'mariana' ? 'Mariana Tek (live)' : 'the standing schedule sheet (Mariana Tek unreachable)';
+  return `Today is ${new Date(start + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}. ` +
+    `Class schedule for the next ${n} days, from ${src}:\n${lines.join('\n')}`;
 }
 
 /** Marks the slots that are this coach's, by name (Staff tab vs Mariana Tek). */
