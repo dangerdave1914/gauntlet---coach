@@ -85,6 +85,9 @@ module.exports = function mountTexts(app, deps) {
     const history = thread.map(r =>
       `Member (${r.Received}): ${r.Message}` + (r.Reply ? `\nGauntlet (${r['Sent At']}): ${r.Reply}` : '')).join('\n');
     const directives = (getSettings()[DIRECTIVES_KEY] || '').trim();
+    let schedule = '';
+    try { schedule = deps.classSchedule ? await deps.classSchedule(8) : ''; }
+    catch (e) { console.error('agent schedule:', e.message); }
 
     const system = [
       'You draft text-message replies for the front desk of Gauntlet Fitness, a Muay Thai and Jiu-Jitsu gym in Birmingham, Alabama.',
@@ -96,7 +99,8 @@ module.exports = function mountTexts(app, deps) {
       '- Billing, refunds, cancellations, injuries, complaints or anything sensitive: draft a short, warm holding reply and flag it for a human.',
       '- Do not ask for card numbers or passwords, ever.',
       'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
-      directives ? `\nStanding directives from the owners (follow these):\n${directives}` : '',
+      schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
+      directives ? `\nStanding directives from the owners (follow these; they override the schedule above if they conflict):\n${directives}` : '',
     ].join('\n');
 
     const user = `Conversation so far:\n${history}\n\nDraft a reply to the member's latest message.` +
