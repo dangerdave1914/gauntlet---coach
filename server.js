@@ -26,6 +26,8 @@
  *   MT_SHIFT_TYPES       (optional) pin categories to shift type ids, e.g. coaching:12,private:13,admin:14
  *   MT_EMPLOYEE_IDS      (optional) pin staff to Mariana Tek employee ids, e.g. david@x.com:123
  *   MT_TIMECLOCK_PATH    (optional) defaults to /time_clock_shifts
+ *   QUO_API_KEY, QUO_FROM, QUO_WEBHOOK_SECRET, ANTHROPIC_API_KEY, TEXTERS
+ *                        member texting with an approval queue — see texts.js
  *   TV_URL               (optional) the lobby TV Worker. Defaults to
  *                        https://gauntlet-bingo.dangerdave1914.workers.dev
  *   PORT                 (App Platform sets this automatically)
@@ -39,7 +41,11 @@ const app = express();
 // Member photos arrive as JPEG data URLs (resized on the phone to ~100 KB),
 // above express's 100 KB default; every other route keeps the default.
 const jsonSmall = express.json(), jsonPhoto = express.json({ limit: '3mb' });
-app.use((req, res, next) => (req.path === '/api/members/photo' ? jsonPhoto : jsonSmall)(req, res, next));
+// Quo's webhook signature is over the exact bytes it sent, so that one route
+// keeps its body raw.
+const rawWebhook = express.raw({ type: '*/*', limit: '1mb' });
+app.use((req, res, next) => (req.path === '/api/quo/webhook' ? rawWebhook
+  : req.path === '/api/members/photo' ? jsonPhoto : jsonSmall)(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const SCRIPT_URL = process.env.APPS_SCRIPT_URL;
@@ -118,6 +124,18 @@ const updateRange = (sheet, tab, range, values) => rpc({ action: 'update', sheet
 // An append can create a tab, so the shared tab list is dropped.
 const appendRow = (sheet, tab, row, notify) => { delete tabMemo[sheet]; return rpc({ action: 'append', sheet, tab, row, notify }); };
 const deleteRow = (sheet, tab, rowIndex) => rpc({ action: 'delete', sheet, tab, rowIndex });
+
+/* Member texting (Quo + drafting agent + approval queue). Mounted here so its
+ * routes sit ahead of the /api 404 catch-all; the helpers it uses are hoisted
+ * functions or are defined above. */
+const texts = require('./texts')(app, {
+  appendRow, updateRange, tabNames, emails, sheet: CURRICULUM,
+  readTab: (...a) => readTab(...a),
+  writeSetting: (...a) => writeSetting(...a),
+  getSettings: () => cache.settings || {},
+  refreshSettings: async () => { cache.settings = await loadSettings(); },
+  get ANNOUNCERS() { return ANNOUNCERS; },
+});
 
 /* ------------------------------------------------------- cache (no DB yet) */
 
@@ -1208,6 +1226,7 @@ app.get('/api/whoami', async (req, res) => {
     canAnnounce: ANNOUNCERS.includes(email),
     canSchedule: SCHEDULERS.includes(email),
     canCloseNotes: SCHEDULERS.includes(email) || CONFIRMERS.includes(email),
+    canText: texts.canText(email),
   });
 });
 
