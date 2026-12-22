@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gauntlet TV</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+  iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;transition:opacity .6s}
+  .off{opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<!-- What gets cast to the gym TVs (URLCast). The scheduled lobby page plays
+     underneath and stays loaded; an on-demand workout set from the coach app
+     fades in over it, then fades out when it ends or someone switches back. -->
+<iframe id="lobby" title="Gauntlet lobby" allow="autoplay; fullscreen"></iframe>
+<iframe id="demand" class="off" title="On-demand workout" allow="autoplay; fullscreen"></iframe>
+<script>
+  const lobby = document.getElementById('lobby'), demand = document.getElementById('demand');
+  let shown = null, lobbySrc = null;
+  async function tick() {
+    try {
+      const r = await fetch('/api/tv/now', { cache: 'no-store' });
+      const d = await r.json();
+      if (d.mode === 'ondemand' && d.embed) {
+        if (shown !== d.embed) { demand.src = d.embed; shown = d.embed; }
+        demand.classList.remove('off');
+      } else {
+        if (d.lobby && lobbySrc !== d.lobby) { lobby.src = d.lobby; lobbySrc = d.lobby; }
+        if (shown) { demand.classList.add('off'); setTimeout(() => { if (!shown) demand.removeAttribute('src'); }, 800); shown = null; }
+      }
+    } catch { /* network blip: keep showing whatever is up */ }
+  }
+  tick(); setInterval(tick, 5000);
+  // A Chromecast left on for days: reload the lobby once a night so it never goes stale.
+  setInterval(() => { if (new Date().getHours() === 3 && lobbySrc) lobby.src = lobbySrc; }, 60 * 60 * 1000);
+</script>
+</body>
+</html>

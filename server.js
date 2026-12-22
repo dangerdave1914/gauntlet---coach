@@ -2249,6 +2249,107 @@ app.get('/api/members/probe', async (req, res) => {
   res.json(await mariana.probe(ISO.test(req.query.date || '') ? req.query.date : gymToday()));
 });
 
+/* ---------------------------------------------------------- TV on demand
+ * Any Canva workout from the Programming sheet can be put on the TV right
+ * now, outside class times. The TV casts /tv.html from this app (not the
+ * Worker directly): it shows the Worker's lobby page as usual and switches to
+ * an on-demand workout within seconds when one is set, then back on its own.
+ * The setting is saved in the Settings tab so a restart doesn't drop it. */
+const MONTH_RE = /^\s*(January|February|March|April|May|June|July|August|September|October|November|December)\b/i;
+const ONDEMAND_KEY = 'TV on demand';
+let onDemand;   // undefined until loaded from Settings; null = schedule
+function currentOnDemand() {
+  if (onDemand === undefined) {
+    try { onDemand = JSON.parse((cache.settings || {})[ONDEMAND_KEY] || 'null'); } catch { onDemand = null; }
+  }
+  if (onDemand && onDemand.until && Date.now() > Date.parse(onDemand.until)) onDemand = null;
+  return onDemand;
+}
+function saveOnDemand(v) {
+  onDemand = v;
+  writeSetting(ONDEMAND_KEY, v ? JSON.stringify(v) : '').catch(e => console.error('saving TV on demand failed:', e.message));
+}
+/** "https://www.canva.com/design/ID/KEY/view 2" -> the embed URL for page 2. */
+function canvaEmbed(cell) {
+  const m = String(cell || '').match(/(https:\/\/www\.canva\.com\/design\/[^\s?#]+)\S*(?:\s+(\d+))?/);
+  if (!m) return null;
+  const base = m[1].replace(/\/(edit|view)$/, '') + '/view';
+  const page = m[2] || (String(cell).match(/#(\d+)/) || [])[1] || '';
+  return { url: m[1], page, embed: base + '?embed' + (page ? '#' + page : '') };
+}
+
+let libCache = { at: 0, body: null };
+async function tvLibrary(fresh) {
+  if (!fresh && libCache.body && Date.now() - libCache.at < 10 * 60 * 1000) return libCache.body;
+  const tabs = (await tabNames(PROGRAMMING)).filter(t => MONTH_RE.test(t));
+  const grids = await Promise.all(tabs.map(t => grid(PROGRAMMING, t).catch(() => [])));
+  const items = [], seen = new Set();
+  tabs.forEach((tab, ti) => {
+    const series = (tab.split(/\s+-\s+/)[1] || '').trim() || tab;
+    let week = '', blk = {};
+    const flush = () => {
+      (blk['TV Link'] || []).forEach((cell, i) => {
+        const c = canvaEmbed(cell); if (!c || seen.has(c.embed)) return;
+        seen.add(c.embed);
+        const sec = (blk.Section || [])[i] || '';
+        const day = (sec.match(/^\s*(\w+day)/i) || [])[1] || ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'][i] || '';
+        items.push({
+          id: c.embed, embed: c.embed, page: c.page, tab, series, week,
+          day, date: (sec.match(/(\d{1,2}\/\d{1,2})/) || [])[1] || '',
+          focus: sec.replace(/^\s*\w+day\s*(\d{1,2}\/\d{1,2})?\s*/i, '').replace(/\s+/g, ' ').trim(),
+          name: ((blk['Workout Name'] || [])[i] || '').trim() || `${series} ${week} ${day}`.trim(),
+          warmup: ((blk['Warm-Up'] || [])[i] || '').trim(),
+          workout: ((blk['Main Workout / Flow'] || [])[i] || '').trim(),
+          finisher: ((blk.Finisher || [])[i] || '').trim(),
+          order: ti * 1000 + items.length,
+        });
+      });
+      blk = {};
+    };
+    for (const r of grids[ti]) {
+      const a = String((r && r[0]) || '').trim();
+      if (/^week\s*\d+/i.test(a)) { flush(); week = a; continue; }
+      if (a) blk[a.replace(/\s+/g, ' ')] = [1, 2, 3, 4, 5].map(i => String((r && r[i]) || ''));
+    }
+    flush();
+  });
+  items.sort((x, y) => y.order - x.order);   // newest month first
+  libCache = { at: Date.now(), body: { items, tabs } };
+  return libCache.body;
+}
+
+app.get('/api/tv/library', async (req, res) => {
+  try { res.json(await tvLibrary(!!req.query.fresh)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/** What the TV should show right now. Public: the TV page reads it. */
+app.get('/api/tv/now', (req, res) => {
+  const o = currentOnDemand();
+  res.set('Cache-Control', 'no-store');
+  res.json(o ? { mode: 'ondemand', embed: o.embed, label: o.label, by: o.by, until: o.until || null, at: o.at }
+             : { mode: 'schedule', lobby: `${TV_URL}/lobby.html` });
+});
+
+app.post('/api/tv/now', async (req, res) => {
+  try { await warm(); } catch {}
+  if (!isStaff(String(req.query.email || '').toLowerCase().trim())) return res.status(403).json({ error: 'Only registered coaches can change the TV.' });
+  const embed = String(req.body.embed || '');
+  if (!/^https:\/\/www\.canva\.com\/design\/[^\s]+\?embed(#\d+)?$/.test(embed)) return res.status(400).json({ error: 'That isn\'t a Canva workout link.' });
+  const minutes = Number(req.body.minutes) || 0;
+  const me = (cache.staff || []).find(s => s.email === String(req.query.email).toLowerCase().trim());
+  saveOnDemand({ embed, label: String(req.body.label || 'Workout').slice(0, 120), by: me ? me.name : '',
+    at: new Date().toISOString(), until: minutes > 0 ? new Date(Date.now() + minutes * 60000).toISOString() : null });
+  res.json({ ok: true, now: currentOnDemand() });
+});
+
+app.delete('/api/tv/now', async (req, res) => {
+  try { await warm(); } catch {}
+  if (!isStaff(String(req.query.email || '').toLowerCase().trim())) return res.status(403).json({ error: 'Only registered coaches can change the TV.' });
+  saveOnDemand(null);
+  res.json({ ok: true });
+});
+
 /* ---------------------------------------------- admin: health and portals
  * Settings → Advanced, for ADMINS only. Every check says what's wrong in
  * plain words and links straight to the place to fix it. No secret values

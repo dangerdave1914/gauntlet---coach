@@ -573,6 +573,35 @@ input[type=email]{
 .intro-skip{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 18px);left:0;right:0;text-align:center;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.12em;color:rgba(255,255,255,.55)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 /* TV setup guide: lets any coach recast the lobby page with URLCast */
+.od{margin:-4px 0 14px}
+.od-btn{display:flex;align-items:center;gap:12px;width:100%;padding:13px 14px;border:0;border-radius:var(--r-lg,16px);cursor:pointer;text-align:left;
+  background:linear-gradient(90deg,#1F73FF,#0DD1FF);color:#fff;box-shadow:0 3px 14px rgba(26,153,255,.4);font:inherit}
+.od-btn b{display:block;font:600 calc(16px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.od-btn span{display:block;font-size:calc(13px * var(--fs));opacity:.9}
+.od-btn .go{margin-left:auto;font-size:22px;font-style:normal}
+.od-live{border-radius:var(--r-lg,16px);padding:13px 14px;background:rgba(13,209,255,.12);border:1.5px solid #0DD1FF}
+.od-live .lv{display:inline-flex;align-items:center;gap:6px;font:600 calc(12px * var(--fs)) Inter,system-ui,sans-serif;letter-spacing:.08em;color:#0DD1FF;text-transform:uppercase}
+.od-live .lv::before{content:'';width:8px;height:8px;border-radius:50%;background:#FF3B5C;box-shadow:0 0 0 4px rgba(255,59,92,.2);animation:odp 1.4s infinite}
+@keyframes odp{50%{opacity:.35}}
+.od-live h4{margin:6px 0 2px;font-size:calc(17px * var(--fs));color:var(--white)}
+.od-live p{margin:0 0 10px;font-size:calc(13px * var(--fs));color:var(--chalk)}
+.od-live .row{display:flex;gap:8px}
+.od-live .row button{flex:1;border-radius:10px;padding:10px;font:600 calc(13px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--white)}
+.od-live .row .stop{background:linear-gradient(90deg,#1F73FF,#0DD1FF);border:0;color:#fff}
+.odl-search{margin:4px 0 6px!important}
+.odl-grp{font:600 calc(12px * var(--fs)) Inter,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--chalk);margin:16px 2px 8px}
+.odi{border:1px solid var(--line);border-radius:14px;margin-bottom:8px;background:var(--card);overflow:hidden}
+.odi>button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--white);padding:12px 14px;font:inherit;cursor:pointer}
+.odi>button b{display:block;font-size:calc(15px * var(--fs))}
+.odi>button span{display:block;font-size:calc(12px * var(--fs));color:var(--chalk);margin-top:2px}
+.odi.open{border-color:#0DD1FF;box-shadow:0 3px 14px rgba(26,153,255,.2)}
+.odi .det{padding:0 14px 14px}
+.odi .det h5{margin:10px 0 4px;font:600 calc(11px * var(--fs)) Inter,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--chalk)}
+.odi .det pre{margin:0;white-space:pre-wrap;font:calc(14px * var(--fs))/1.45 Inter,system-ui,sans-serif;color:var(--white)}
+.odi .seg{margin:12px 0 10px}
+.odi .go-live{width:100%;border:0;border-radius:12px;padding:13px;cursor:pointer;color:#fff;background:linear-gradient(90deg,#1F73FF,#0DD1FF);box-shadow:0 3px 14px rgba(26,153,255,.4);
+  font:600 calc(15px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em}
+.odi .pv{width:100%;border:1px solid var(--line);background:transparent;color:var(--white);border-radius:10px;padding:9px;margin-top:10px;cursor:pointer;font:600 calc(13px * var(--fs)) Inter,system-ui,sans-serif}
 .tvsetup{display:flex;align-items:center;gap:12px;width:100%;margin:-4px 0 14px;padding:12px 14px;border:0;border-radius:var(--r-lg,16px);
   background:var(--card);box-shadow:var(--shadow,none);color:var(--white);font:inherit;text-align:left;cursor:pointer}
 .tvsetup .ic{flex:none;width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--grad,var(--blue));color:#fff;font-size:18px}
@@ -1532,20 +1561,25 @@ function screenBox() {
     tv.setup.innerHTML = `<i class="ic">📺</i><div><b>Set up the TV</b>
       <span>Screen went out? Recast it from your phone.</span></div><i class="go">›</i>`;
   }
-  if (tv.box.nextSibling !== tv.setup) pane.insertBefore(tv.setup, tv.box.nextSibling);
+  if (!tv.od) { tv.od = document.createElement('div'); tv.od.id = 'od'; tv.od.className = 'od'; }
+  if (tv.box.nextSibling !== tv.od) pane.insertBefore(tv.od, tv.box.nextSibling);
+  if (tv.od.nextSibling !== tv.setup) pane.insertBefore(tv.setup, tv.od.nextSibling);
   return tv.box;
 }
 
 /* ------------------------------------------------ TV setup guide ------ */
 /* The lobby page picks the right workout by itself, so this one address is
  * all a coach ever needs to cast. Change it here if the Worker moves. */
-const TV_CAST_URL = 'https://gauntlet-bingo.dangerdave1914.workers.dev/lobby.html';
+// The coach app's own TV page: it plays the Worker's lobby page and lets On
+// demand switch the screen from a phone, no recasting. (The Worker's
+// lobby.html still works if cast directly, just without On demand.)
+const TV_CAST_URL = location.origin + '/tv.html';
 const URLCAST_STORE = 'https://apps.apple.com/app/id1621660327';
 
 function openTvSetup() {
   $('#sheet').innerHTML = `
     <h2>Set up the TV</h2>
-    <p class="sub">Puts the lobby screen back on a TV in about a minute. The lobby page picks the day's workout on its own.</p>
+    <p class="sub">Puts the lobby screen back on a TV in about a minute. The page picks the day's workout on its own, and <b>On demand</b> in the app can switch it any time.</p>
     <div class="tvlink">
       <input id="tv-url" readonly value="${esc(TV_CAST_URL)}" aria-label="TV link">
       <button id="tv-copy">Copy link</button>
@@ -1589,6 +1623,7 @@ async function loadScreen(fresh) {
     d = { ok: false, embed: '', windows: [], links: {},
           checks: [{ ok: false, label: 'Check', detail: 'Could not run the screen check: ' + e.message }] };
   }
+  renderOD();
   if (date !== state.date) return;          // they tapped another day while this was loading
   tv.data = d;
   if (!d.ok) tv.open = true;
@@ -1624,7 +1659,87 @@ $('#pane-workout').addEventListener('click', e => {
   if (e.target.closest('#scr-toggle')) { tv.open = !tv.open; renderScreen(); }
   else if (e.target.closest('#scr-recheck')) loadScreen(true);
   else if (e.target.closest('#tv-setup')) openTvSetup();
+  else if (e.target.closest('#od-open')) openOnDemand();
+  else if (e.target.closest('#od-stop')) stopOnDemand();
 });
+
+/* ------------------------------------------------ TV on demand ------ */
+/* Puts any Canva workout from the Programming sheet on the TV right now,
+ * whatever the class schedule says. The TV page (tv.html) checks every few
+ * seconds, so the switch lands without recasting. */
+const od = { now: null, lib: null, open: null, mins: 45 };
+const odWhen = iso => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+async function renderOD() {
+  screenBox();
+  try { od.now = await (await fetch('/api/tv/now', { cache: 'no-store' })).json(); } catch { od.now = null; }
+  const n = od.now;
+  tv.od.innerHTML = n && n.mode === 'ondemand'
+    ? `<div class="od-live"><span class="lv">Live on the TV now</span>
+        <h4>${esc(n.label)}</h4>
+        <p>${n.until ? 'Until ' + esc(odWhen(n.until)) + ', then back to the schedule' : 'Stays up until someone switches back'}${n.by ? ' · put up by ' + esc(n.by) : ''}</p>
+        <div class="row"><button id="od-open">Change</button><button class="stop" id="od-stop">Back to schedule</button></div></div>`
+    : `<button class="od-btn" id="od-open"><div><b>On demand</b><span>Put any workout on the TV right now</span></div><i class="go">›</i></button>`;
+}
+async function stopOnDemand() {
+  try { await fetch(`/api/tv/now?email=${encodeURIComponent(identity())}`, { method: 'DELETE' }); } catch {}
+  renderOD();
+}
+function odItem(it) {
+  const open = od.open === it.id;
+  const sub = [it.day && it.date ? it.day.slice(0, 3) + ' ' + it.date : it.day, it.focus || it.series, it.page ? 'page ' + it.page : ''].filter(Boolean).join(' · ');
+  return `<div class="odi ${open ? 'open' : ''}" data-id="${esc(it.id)}"><button data-pick="1"><b>${esc(it.name)}</b><span>${esc(sub)}</span></button>
+    ${open ? `<div class="det">
+      ${it.warmup ? `<h5>Warm-up</h5><pre>${esc(it.warmup)}</pre>` : ''}
+      ${it.workout ? `<h5>Workout</h5><pre>${esc(it.workout)}</pre>` : ''}
+      ${it.finisher ? `<h5>Finisher</h5><pre>${esc(it.finisher)}</pre>` : ''}
+      <button class="pv" data-pv="1">Preview the slide</button><div class="pvbox"></div>
+      <div class="seg" id="od-mins">${[[45, '45 min'], [120, '2 hours'], [0, 'Until I stop']].map(([v, l]) =>
+        `<button data-m="${v}" aria-pressed="${od.mins === v}">${l}</button>`).join('')}</div>
+      <button class="go-live" data-live="1">Show on TV now</button><div class="err"></div>
+    </div>` : ''}</div>`;
+}
+function renderODList() {
+  const q = ($('#odl-q') ? $('#odl-q').value : '').toLowerCase().trim();
+  const items = (od.lib || []).filter(it => !q || [it.name, it.series, it.focus, it.date, it.workout, it.tab].join(' ').toLowerCase().includes(q));
+  let html = '', last = null;
+  for (const it of items) { if (it.tab !== last) { html += `<div class="odl-grp">${esc(it.tab)}</div>`; last = it.tab; } html += odItem(it); }
+  $('#odl').innerHTML = html || '<p class="sub">No workouts with a TV link match that.</p>';
+}
+async function openOnDemand() {
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `<h2>On demand</h2>
+    <p class="sub">Every workout with a Canva link in the Programming sheet. Tap one to see it, then put it on the TV.</p>
+    <input type="text" id="odl-q" class="odl-search" placeholder="Search: EMOM, push, 12/21, squat…">
+    <div id="odl"><p class="sub">Loading the library…</p></div>
+    <button id="odl-done" style="width:100%;margin-top:14px;padding:13px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--white);font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">Close</button>`;
+  $('#odl-done').onclick = () => $('#dlg').close();
+  $('#odl-q').oninput = renderODList;
+  $('#odl').onclick = async e => {
+    const card = e.target.closest('.odi'); if (!card) return;
+    const it = od.lib.find(x => x.id === card.dataset.id);
+    if (e.target.closest('[data-pick]')) { od.open = od.open === it.id ? null : it.id; renderODList(); return; }
+    const m = e.target.closest('[data-m]');
+    if (m) { od.mins = Number(m.dataset.m); card.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', b === m)); return; }
+    if (e.target.closest('[data-pv]')) {
+      card.querySelector('.pvbox').innerHTML = `<div class="scr-frame"><iframe src="${esc(it.embed)}" title="Preview" allow="fullscreen"></iframe></div>`; return;
+    }
+    if (e.target.closest('[data-live]')) {
+      const btn = e.target.closest('[data-live]'), err = card.querySelector('.err');
+      btn.disabled = true; btn.textContent = 'Sending to the TV…';
+      try {
+        const r = await fetch(`/api/tv/now?email=${encodeURIComponent(identity())}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ embed: it.embed, label: it.name + (it.date ? ' · ' + it.date : ''), minutes: od.mins }) });
+        const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Server error');
+        btn.textContent = 'On the TV ✓'; setTimeout(() => { $('#dlg').close(); renderOD(); }, 700);
+      } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Show on TV now'; }
+    }
+  };
+  try {
+    const d = await (await fetch('/api/tv/library')).json();
+    if (d.error) throw new Error(d.error);
+    od.lib = d.items; renderODList();
+  } catch (x) { $('#odl').innerHTML = `<p class="sub">Couldn't load the library: ${esc(x.message)}</p>`; }
+}
   
   
 function renderNews() {
