@@ -30,12 +30,28 @@
  *                        member texting with an approval queue — see texts.js
  *   TV_URL               (optional) the lobby TV Worker. Defaults to
  *                        https://gauntlet-bingo.dangerdave1914.workers.dev
+ *   ADMINS               who sees Settings → Advanced (health checks, portals,
+ *                        recent errors). Defaults to OWNER_EMAIL + ANNOUNCERS
+ *   DO_APP_URL, QUO_APP_URL (optional) exact links for the admin portals
  *   PORT                 (App Platform sets this automatically)
  */
 
 const express = require('express');
 const path = require('path');
 const mariana = require('./mariana');
+
+/* The last server errors, kept in memory for the admin panel, so a problem
+ * can be seen from the app without digging through DigitalOcean's logs. */
+const recentErrors = [];
+const _consoleError = console.error.bind(console);
+console.error = (...args) => {
+  try {
+    const msg = args.map(a => (a && a.stack) ? a.stack.split('\n').slice(0, 2).join(' ') : typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+    recentErrors.unshift({ at: new Date().toISOString(), msg: msg.slice(0, 400) });
+    recentErrors.length = Math.min(recentErrors.length, 40);
+  } catch {}
+  _consoleError(...args);
+};
 
 const app = express();
 // Member photos arrive as JPEG data URLs (resized on the phone to ~100 KB),
@@ -1256,6 +1272,7 @@ app.get('/api/whoami', async (req, res) => {
     canSchedule: SCHEDULERS.includes(email),
     canCloseNotes: SCHEDULERS.includes(email) || CONFIRMERS.includes(email),
     canText: texts.canText(email),
+    canAdmin: isAdmin(email),
   });
 });
 
@@ -2226,6 +2243,118 @@ app.get('/api/members/probe', async (req, res) => {
   if (!SCHEDULERS.includes(email) && !CONFIRMERS.includes(email)) return res.status(403).json({ error: 'forbidden' });
   if (!mariana.enabled()) return res.json({ enabled: false, hint: 'Set MT_API_KEY in App Platform, then redeploy.' });
   res.json(await mariana.probe(ISO.test(req.query.date || '') ? req.query.date : gymToday()));
+});
+
+/* ---------------------------------------------- admin: health and portals
+ * Settings → Advanced, for ADMINS only. Every check says what's wrong in
+ * plain words and links straight to the place to fix it. No secret values
+ * ever leave the server: only whether each one is set and whether it works. */
+const ADMINS = emails(process.env.ADMINS).length ? emails(process.env.ADMINS) : [...new Set([OWNER_EMAIL, ...ANNOUNCERS])];
+function isAdmin(email) { return ADMINS.includes(String(email || '').toLowerCase().trim()); }
+const STARTED = new Date();
+const REPO = 'https://github.com/dangerdave1914/gauntlet---coach';
+const LINKS = {
+  doApp: process.env.DO_APP_URL || 'https://cloud.digitalocean.com/apps',
+  quo: process.env.QUO_APP_URL || 'https://my.openphone.com',
+  mt: `https://${process.env.MT_SUBDOMAIN || 'gauntletfitness'}.marianatek.com/admin`,
+  appsScript: 'https://script.google.com/home',
+  anthropic: 'https://console.anthropic.com/settings/keys',
+  cloudflare: 'https://dash.cloudflare.com/',
+  curriculum: 'https://docs.google.com/spreadsheets/d/1Bp7EJlnth2Q3pRQn0EEH9ftFNb2S_ir-NDXDxVtKZqs/edit',
+  programming: 'https://docs.google.com/spreadsheets/d/156YWMbSQCeWdtu4_NY-kxvrueLfGzn3Jsv9FlHVKtu8/edit',
+  figma: 'https://www.figma.com/design/nDc2bvGk0FxrNPjTb5PrMs',
+};
+const envFix = names => ({ label: `Set ${names} in DigitalOcean`, url: LINKS.doApp });
+const within = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what} didn't answer within ${ms / 1000}s`)), ms))]);
+
+async function healthChecks() {
+  const up = Math.round((Date.now() - STARTED) / 60000);
+  const check = async (name, fn) => {
+    const t0 = Date.now();
+    try { const r = await fn(); return { name, ms: Date.now() - t0, ...r }; }
+    catch (e) { return { name, ok: false, ms: Date.now() - t0, detail: `Couldn't reach it: ${e.message}` }; }
+  };
+  return Promise.all([
+    check('App server', async () => ({ ok: true,
+      detail: `Running ${up < 120 ? up + ' min' : Math.round(up / 60) + ' h'} since the last deploy or restart · Node ${process.version}`,
+      fix: { label: 'DigitalOcean: deploys and runtime logs', url: LINKS.doApp } })),
+    check('Google Sheets bridge', async () => {
+      if (!SCRIPT_URL || !SCRIPT_SECRET) return { ok: false, detail: 'APPS_SCRIPT_URL or APPS_SCRIPT_SECRET is missing.', fix: envFix('APPS_SCRIPT_URL / APPS_SCRIPT_SECRET') };
+      const d = await within(rpc({ action: 'tabs', sheet: PROGRAMMING }), 10000, 'Apps Script');
+      return { ok: true, detail: `Reading the sheets (${(d.tabs || []).length} tabs in Programming).` };
+    }).then(r => r.ok ? r : { ...r, fix: r.fix || { label: 'Apps Script: check the deployment', url: LINKS.appsScript } }),
+    check('Mariana Tek', async () => {
+      if (!mariana.enabled()) return { ok: false, detail: 'MT_API_KEY is missing, so Members, Schedule sync and privates are off.', fix: envFix('MT_API_KEY') };
+      const d = await within(mariana.day(gymToday()), 12000, 'Mariana Tek');
+      const n = d && Array.isArray(d.classes) ? d.classes.length : d && Array.isArray(d.sessions) ? d.sessions.length : null;
+      return { ok: true, detail: n == null ? 'Connected.' : `Connected · ${n} classes today.` };
+    }).then(r => r.ok ? r : { ...r, fix: r.fix || { label: 'Mariana Tek admin', url: LINKS.mt } }),
+    check('Quo (texting)', async () => {
+      const key = process.env.QUO_API_KEY, from = process.env.QUO_FROM;
+      if (!key || !from) return { ok: false, detail: 'QUO_API_KEY or QUO_FROM is missing, so replies can\'t send.', fix: envFix('QUO_API_KEY / QUO_FROM') };
+      const r = await within(fetch('https://api.openphone.com/v1/phone-numbers', { headers: { Authorization: key } }), 8000, 'Quo');
+      if (r.status === 401 || r.status === 403) return { ok: false, detail: 'Quo rejected the API key. It may have been revoked or regenerated.', fix: { label: 'Quo: Settings → API', url: LINKS.quo } };
+      if (!r.ok) return { ok: false, detail: `Quo answered ${r.status}.`, fix: { label: 'Quo', url: LINKS.quo } };
+      const d = await r.json().catch(() => ({}));
+      const nums = (d.data || []);
+      const mine = nums.find(n => n.id === from || String(n.number || n.phoneNumber || '').replace(/\D/g, '').endsWith(String(from).replace(/\D/g, '').slice(-10)));
+      if (!mine) return { ok: false, detail: `The API key works, but QUO_FROM doesn't match any of the ${nums.length} number(s) on the account.`, fix: envFix('QUO_FROM') };
+      const hook = process.env.QUO_WEBHOOK_SECRET ? '' : ' Webhook secret not set, so incoming texts won\'t arrive.';
+      return { ok: !hook, detail: `Connected · sending from ${mine.formattedNumber || mine.number || mine.id}. If sends fail with a carrier error, check carrier registration under Settings → Trust in Quo.${hook}`,
+        fix: hook ? envFix('QUO_WEBHOOK_SECRET') : { label: 'Quo: carrier registration (Trust)', url: LINKS.quo } };
+    }),
+    check('Texting agent (Claude)', async () => {
+      const key = process.env.ANTHROPIC_API_KEY, model = process.env.AGENT_MODEL || 'claude-sonnet-5-5';
+      if (!key) return { ok: false, detail: 'ANTHROPIC_API_KEY is missing, so texts arrive without drafts.', fix: envFix('ANTHROPIC_API_KEY') };
+      const r = await within(fetch(`https://api.anthropic.com/v1/models/${encodeURIComponent(model)}`, { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } }), 8000, 'Anthropic');
+      if (r.status === 401) return { ok: false, detail: 'The Anthropic key was rejected.', fix: { label: 'Anthropic console: API keys', url: LINKS.anthropic } };
+      if (r.status === 404) return { ok: false, detail: `The model "${model}" doesn't exist or isn't available to this key.`, fix: envFix('AGENT_MODEL') };
+      if (!r.ok) return { ok: false, detail: `Anthropic answered ${r.status}.`, fix: { label: 'Anthropic console', url: LINKS.anthropic } };
+      const kb = (() => { try { return require('fs').statSync(path.join(__dirname, 'agent', 'knowledge.md')).size; } catch { return 0; } })();
+      return { ok: kb > 0, detail: `Model ${model} · knowledge base ${kb ? Math.round(kb / 1024) + ' KB loaded' : 'MISSING'}.`,
+        fix: { label: 'Edit the knowledge base on GitHub', url: `${REPO}/blob/main/agent/knowledge.md` } };
+    }),
+    check('Lobby TV', async () => {
+      const r = await within(fetch(TV_URL, { method: 'GET' }), 8000, 'The TV Worker');
+      return r.status < 500 ? { ok: true, detail: `Worker answering at ${TV_URL.replace(/^https?:\/\//, '')}.` }
+        : { ok: false, detail: `The TV Worker answered ${r.status}.`, fix: { label: 'Cloudflare dashboard', url: LINKS.cloudflare } };
+    }).then(r => r.ok ? r : { ...r, fix: r.fix || { label: 'Cloudflare dashboard', url: LINKS.cloudflare } }),
+  ]);
+}
+
+app.get('/api/admin', async (req, res) => {
+  if (!isAdmin(req.query.email)) return res.status(403).json({ error: 'Admins only.' });
+  try {
+    res.json({
+      checks: await healthChecks(),
+      errors: recentErrors.slice(0, 25),
+      started: STARTED.toISOString(),
+      admins: ADMINS.length,
+      portals: [
+        { group: 'Running the app', items: [
+          { label: 'DigitalOcean', note: 'Deploys, runtime logs, environment variables', url: LINKS.doApp },
+          { label: 'GitHub', note: 'The app\'s code and change history', url: REPO },
+          { label: 'Recent changes', note: 'What was pushed, newest first', url: `${REPO}/commits/main` },
+        ] },
+        { group: 'Texting', items: [
+          { label: 'Quo', note: 'Inbox, number port, carrier registration, API key', url: LINKS.quo },
+          { label: 'Agent knowledge base', note: 'What the texting agent knows', url: `${REPO}/blob/main/agent/knowledge.md` },
+          { label: 'Anthropic console', note: 'Agent API key, usage and billing', url: LINKS.anthropic },
+        ] },
+        { group: 'Gym data', items: [
+          { label: 'Mariana Tek admin', note: 'Classes, members, packs, time clock', url: LINKS.mt },
+          { label: 'Programming sheet', note: 'Workouts and the app Settings tab', url: LINKS.programming },
+          { label: 'Curriculum Control', note: 'Tower combos, plus the Texts and Promos tabs', url: LINKS.curriculum },
+          { label: 'Apps Script', note: 'The bridge between the app and the sheets', url: LINKS.appsScript },
+        ] },
+        { group: 'Screens and design', items: [
+          { label: 'Lobby TV', note: 'The TV display itself', url: TV_URL },
+          { label: 'Cloudflare', note: 'Where the TV Worker runs', url: LINKS.cloudflare },
+          { label: 'Figma', note: 'App design mockups', url: LINKS.figma },
+        ] },
+      ],
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 app.get('/healthz', (_, res) => res.send('ok'));

@@ -148,6 +148,28 @@ section{flex:none;width:100%;scroll-snap-align:start;overflow-y:auto;padding:14p
 .gear{flex:none;width:38px;height:38px;border:1px solid var(--line);border-radius:10px;background:transparent;
   color:var(--chalk);display:grid;place-items:center;cursor:pointer;padding:0}
 .gear svg{width:20px;height:20px}
+.adv-open{display:flex;align-items:center;gap:10px;width:100%;margin-top:18px;padding:14px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--white);font:600 calc(15px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer;text-align:left}
+.adv-open span{flex:1}.adv-open small{color:var(--chalk);font-weight:500}
+.adv-back{border:0;background:transparent;color:var(--blue);font:600 calc(14px * var(--fs)) Inter,system-ui,sans-serif;padding:0;margin:0 0 10px;cursor:pointer}
+.adv-sum{display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;margin:6px 0 4px;font-weight:600;font-size:calc(14px * var(--fs))}
+.adv-sum.ok{background:rgba(43,217,138,.14);color:#2BD98A}.adv-sum.bad{background:rgba(242,180,65,.16);color:var(--warn)}
+:root[data-theme="light"] .adv-sum.ok{background:#E3F4E8;color:#2E7A47}
+.adv-sum button{margin-left:auto;border:1px solid currentColor;background:transparent;color:inherit;border-radius:8px;padding:6px 10px;font:600 calc(12px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer}
+.adv-chk{display:flex;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.adv-chk:last-child{border-bottom:0}
+.adv-dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px;background:#2BD98A;box-shadow:0 0 0 4px rgba(43,217,138,.16)}
+.adv-chk.bad .adv-dot{background:var(--warn);box-shadow:0 0 0 4px rgba(242,180,65,.18)}
+.adv-chk b{display:block;font-size:calc(15px * var(--fs));color:var(--white)}
+.adv-chk p{margin:2px 0 0;font-size:calc(13px * var(--fs));color:var(--chalk);line-height:1.4}
+.adv-chk a{display:inline-block;margin-top:6px;font-size:calc(13px * var(--fs));font-weight:600;color:var(--blue);text-decoration:none}
+.adv-chk.bad a{color:#fff;background:linear-gradient(90deg,#1F73FF,#0DD1FF);padding:6px 12px;border-radius:8px;box-shadow:0 3px 12px rgba(26,153,255,.35)}
+.adv-grp{font-size:calc(12px * var(--fs));font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--chalk);margin:14px 2px 8px}
+.adv-links{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.adv-links a{display:block;padding:12px;border-radius:12px;border:1px solid var(--line);text-decoration:none;color:var(--white)}
+.adv-links a b{display:block;font-size:calc(14px * var(--fs))}
+.adv-links a span{display:block;font-size:calc(12px * var(--fs));color:var(--chalk);line-height:1.35;margin-top:2px}
+.adv-err{font:calc(12px * var(--fs))/1.4 ui-monospace,Menlo,monospace;color:var(--chalk);padding:8px 0;border-bottom:1px solid var(--line);word-break:break-word}
+.adv-err time{display:block;color:var(--warn);font-family:Inter,system-ui,sans-serif;font-weight:600}
 .set-row{margin:16px 0 6px;font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk)}
 .seg{display:flex;gap:6px}
 .seg button{flex:1;border:1px solid var(--line);background:var(--card);color:var(--white);border-radius:9px;
@@ -1736,6 +1758,7 @@ async function bootIdentity() {
     me.canConfirm = d.canConfirm; me.canAnnounce = d.canAnnounce; me.canSchedule = d.canSchedule;
     me.canCloseNotes = !!d.canCloseNotes;
     me.canText = !!d.canText;
+    me.canAdmin = !!d.canAdmin;
   } catch { return; }
   startTexts();
   $('#btn-confirm').hidden = !me.canConfirm;
@@ -3624,6 +3647,7 @@ function openSettings() {
       <input type="range" id="st-size" min="${FS_MIN}" max="${FS_MAX}" step="0.05" value="${prefs.fs}" aria-label="Text size">
       <span class="hi">A</span></div>
     <div class="preview"><b>RJ LC SHOVEL RH</b><span>This is how big the app's text will be.</span></div>
+    ${me.canAdmin ? '<button class="adv-open" id="st-adv"><span>Advanced</span><small>Admins</small> ›</button>' : ''}
     <button id="st-done" style="width:100%;margin-top:16px;padding:13px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">Done</button>`;
   $('#st-theme').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -3636,8 +3660,48 @@ function openSettings() {
     applyPrefs();
   };
   $('#st-done').onclick = () => $('#dlg').close();
+  if ($('#st-adv')) $('#st-adv').onclick = openAdvanced;
 }
 $('#btn-settings').addEventListener('click', openSettings);
+
+/* ---------- settings → advanced (admins only) ----------
+ * Health of every connected service, each problem with a straight link to
+ * where it gets fixed, shortcuts to every back-office tool, and the server's
+ * most recent errors. The server decides who's an admin (ADMINS). */
+async function openAdvanced() {
+  const sheet = $('#sheet');
+  const shell = inner => `<button class="adv-back" id="adv-back">‹ Settings</button><h2>Advanced</h2>${inner}`;
+  sheet.innerHTML = shell('<p class="sub">Checking every connection…</p>');
+  $('#adv-back').onclick = openSettings;
+  let d;
+  try {
+    const r = await fetch(`/api/admin?email=${encodeURIComponent(identity())}`);
+    d = await r.json();
+    if (!r.ok) throw new Error(d.error || `Server returned ${r.status}`);
+  } catch (e) {
+    sheet.innerHTML = shell(`<div class="adv-sum bad">Couldn't run the checks: ${esc(e.message)}</div>
+      <p class="sub">If the whole app is down, start at DigitalOcean.</p>
+      <div class="adv-links"><a href="https://cloud.digitalocean.com/apps" target="_blank" rel="noopener"><b>DigitalOcean ↗</b><span>Deploys and runtime logs</span></a></div>`);
+    $('#adv-back').onclick = openSettings; return;
+  }
+  const bad = d.checks.filter(c => !c.ok);
+  const chk = c => `<div class="adv-chk ${c.ok ? '' : 'bad'}"><span class="adv-dot"></span><div style="flex:1;min-width:0">
+      <b>${esc(c.name)}</b><p>${esc(c.detail || '')}</p>
+      ${c.fix ? `<a href="${esc(c.fix.url)}" target="_blank" rel="noopener">${c.ok ? '' : 'Fix it: '}${esc(c.fix.label)} ↗</a>` : ''}</div></div>`;
+  const when = iso => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  sheet.innerHTML = shell(`
+    <div class="adv-sum ${bad.length ? 'bad' : 'ok'}">${bad.length ? `${bad.length} problem${bad.length > 1 ? 's' : ''} found` : 'Everything is working'}<button id="adv-re">Re-check</button></div>
+    <div class="adv-grp">Health</div>
+    ${[...bad, ...d.checks.filter(c => c.ok)].map(chk).join('')}
+    ${d.portals.map(g => `<div class="adv-grp">${esc(g.group)}</div><div class="adv-links">${g.items.map(i =>
+      `<a href="${esc(i.url)}" target="_blank" rel="noopener"><b>${esc(i.label)} ↗</b><span>${esc(i.note)}</span></a>`).join('')}</div>`).join('')}
+    <div class="adv-grp">Recent server errors</div>
+    ${d.errors.length ? d.errors.map(e => `<div class="adv-err"><time>${esc(when(e.at))}</time>${esc(e.msg)}</div>`).join('')
+      : `<p class="sub" style="margin:0">None since the server started ${esc(when(d.started))}.</p>`}
+    <p class="sub" style="margin-top:14px">Only admins see this. Full logs live in DigitalOcean → Runtime Logs.</p>`);
+  $('#adv-back').onclick = openSettings;
+  $('#adv-re').onclick = openAdvanced;
+}
 
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 
