@@ -767,6 +767,64 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
 .pr-form .row2{display:flex;gap:8px}
 .pr-form label{font-size:calc(12px * var(--fs));color:var(--chalk)}
 .tx-ready{font-size:calc(12px * var(--fs));color:var(--chalk);margin-bottom:10px}
+/* ---- texts inbox v2: one line per text, tap to open ---- */
+#pane-texts{--tx-elec:linear-gradient(90deg,#1F73FF,#0DD1FF);--tx-glow:0 3px 14px rgba(26,153,255,.45);
+  --tx-soft:rgba(61,139,255,.14);--tx-gray:rgba(127,150,180,.16);--tx-r:18px}
+.tx-top{display:flex;align-items:center;gap:10px;margin:2px 0 14px}
+.tx-top .tx-count{flex:1;color:var(--chalk);font-size:calc(14px * var(--fs))}
+.tx-live{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:calc(12px * var(--fs));font-weight:500;
+  background:rgba(43,217,138,.14);color:#2BD98A}
+:root[data-theme="light"] .tx-live{color:#2E7A47;background:#E3F4E8}
+.tx-live::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.tx-live.off{background:rgba(242,180,65,.16);color:var(--warn)}
+.tx-seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--tx-gray);margin-bottom:18px}
+.tx-seg button{flex:1;border:0;background:transparent;color:var(--chalk);padding:10px 0;border-radius:10px;
+  font:500 calc(14px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s}
+.tx-seg button.on{background:var(--tx-elec);color:#fff;font-weight:600;box-shadow:var(--tx-glow)}
+.tx-seg .n{opacity:.8;margin-left:4px;font-size:.9em}
+.tx-day{font-size:calc(12px * var(--fs));font-weight:600;letter-spacing:.08em;color:var(--chalk);margin:6px 2px 10px;text-transform:uppercase}
+.tx-row{display:flex;align-items:center;gap:14px;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;
+  background:var(--card);border:1px solid transparent;border-radius:var(--tx-r);padding:16px;margin-bottom:12px;
+  box-shadow:0 2px 8px rgba(10,30,70,.06)}
+.tx-row.done{opacity:.72}
+.tx-av{flex:none;width:44px;height:44px;border-radius:50%;background:var(--tx-soft);color:var(--blue);display:grid;place-items:center}
+.tx-av svg{width:20px;height:20px}
+.tx-body{display:block;flex:1;min-width:0}
+.tx-l1{display:flex;align-items:baseline;gap:8px}
+.tx-who{flex:1;min-width:0;font-weight:600;font-size:calc(16px * var(--fs));color:var(--white);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tx-time{flex:none;font-size:calc(13px * var(--fs));color:var(--chalk)}
+.tx-syn{font-size:calc(14px * var(--fs));color:var(--chalk);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 8px}
+.tx-tag{display:inline-block;font-size:calc(12px * var(--fs));font-weight:600;padding:3px 10px;border-radius:999px;background:var(--tx-soft);color:var(--blue)}
+.tx-tag.human{background:rgba(242,180,65,.18);color:var(--warn)}
+.tx-tag.sent{background:rgba(43,217,138,.14);color:#2BD98A}
+:root[data-theme="light"] .tx-tag.sent{background:#E3F4E8;color:#2E7A47}
+.tx-tag.quiet{background:var(--tx-gray);color:var(--chalk)}
+.tx-open{background:var(--card);border:1.5px solid rgba(61,139,255,.45);border-radius:20px;padding:18px;margin-bottom:14px;
+  box-shadow:0 6px 18px rgba(20,60,140,.12)}
+.tx-open .tx-head{display:flex;align-items:center;gap:12px;margin-bottom:16px;cursor:pointer}
+.tx-open .tx-head .tx-sub{font-size:calc(13px * var(--fs));color:var(--chalk)}
+.tx-chev{flex:none;width:32px;height:32px;border:0;background:transparent;color:var(--chalk);cursor:pointer;display:grid;place-items:center}
+.tx-lab{display:flex;align-items:center;gap:8px;font-size:calc(12px * var(--fs));font-weight:600;letter-spacing:.08em;color:var(--chalk);text-transform:uppercase;margin:0 0 8px}
+.tx-lab span{flex:1}
+.tx-lab em{font-style:normal;text-transform:none;letter-spacing:0;font-weight:500;color:var(--blue)}
+.tx-bub{border-radius:16px 16px 16px 4px;background:var(--tx-gray);padding:12px 14px;font-size:calc(15px * var(--fs));line-height:1.45;
+  color:var(--white);white-space:pre-wrap;margin-bottom:16px}
+textarea.tx-draft{display:block;width:100%;min-height:96px;resize:vertical;field-sizing:content;box-sizing:border-box;border:1px solid transparent;border-radius:16px 16px 4px 16px;
+  background:var(--tx-soft);color:var(--white);padding:12px 14px;font:inherit;font-size:calc(15px * var(--fs));line-height:1.45;margin:0}
+textarea.tx-draft:focus{outline:none;border-color:var(--blue)}
+.tx-note{font-size:calc(12px * var(--fs));color:var(--chalk);margin:8px 2px 14px}
+.tx-note.human{color:var(--warn)}
+.tx-redo{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;padding:6px 6px 6px 14px;margin-bottom:14px}
+.tx-redo input{flex:1;min-width:0;border:0!important;box-shadow:none!important;border-radius:0;background:transparent!important;color:var(--white);font:inherit;font-size:calc(14px * var(--fs));padding:6px 0!important;margin:0}
+.tx-redo input:focus{outline:none}
+.tx-redo button{flex:none;border:1px solid var(--line);background:var(--card);color:var(--white);border-radius:9px;padding:8px 12px;
+  font:600 calc(13px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer}
+.tx-acts{display:flex;gap:10px}
+.tx-acts button{border-radius:14px;padding:14px 16px;font:600 calc(15px * var(--fs)) Inter,system-ui,sans-serif;cursor:pointer}
+.tx-acts .tx-send{flex:1;border:0;background:var(--tx-elec);color:#fff;box-shadow:var(--tx-glow)}
+.tx-acts .tx-send:disabled{opacity:.5;box-shadow:none}
+.tx-acts .tx-skip{border:1px solid var(--line);background:transparent;color:var(--chalk);font-weight:500}
+.tx-open .err{margin-top:8px}
 </style>
 </head>
 <body>
@@ -1802,7 +1860,7 @@ $('#btn-post').addEventListener('click', () => {
  * Member texts land here with the agent's draft. Nothing goes out until
  * someone taps Approve & send. Redraft asks the agent again with an
  * instruction. Directives are standing rules the agent follows on every draft. */
-const tx = { list: [], directives: '', promos: [], editing: null, ready: null, loaded: false, error: '', timer: null };
+const tx = { list: [], directives: '', promos: [], editing: null, ready: null, loaded: false, error: '', timer: null, view: 'waiting', open: null };
 
 function promoForm(p) {
   p = p || { row: 0, name: '', details: '', starts: '', ends: '', active: true };
@@ -1834,54 +1892,122 @@ function promosHtml() {
     ${list.length ? list.map(card).join('') : '<p class="empty">No promos yet. Add one, and while it\'s active the agent will offer it when it fits.</p>'}`;
 }
 
+const TX_DONE = /^(sent|no reply needed|opted out)$/i;
+const TX_CHAT = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+const TX_UP = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function txWhen(s) {   // "12/21/2026, 1:51:57 PM" -> { day: Date|null, time: "1:51 PM" }
+  const m = String(s || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}),?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+  if (!m) return { day: null, time: String(s || '') };
+  return { day: new Date(+m[3], m[1] - 1, +m[2]), time: `${m[4]}:${m[5]}${m[6] ? ' ' + m[6].toUpperCase() : ''}` };
+}
+function txDayLabel(d) {
+  if (!d) return 'Earlier';
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((t - d) / 864e5);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-US', diff < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' });
+}
+function txTag(t) {
+  const done = TX_DONE.test(t.status), human = /^NEEDS HUMAN/.test(t.note || '');
+  if (t.optedOut && !done) return '<span class="tx-tag human">Opted out</span>';
+  if (/^sent$/i.test(t.status)) return '<span class="tx-tag sent">Sent</span>';
+  if (done) return `<span class="tx-tag quiet">${esc(t.status)}</span>`;
+  if (human) return '<span class="tx-tag human">Needs human</span>';
+  return `<span class="tx-tag">${esc(t.draft ? 'Draft ready' : (t.status || 'Needs reply'))}</span>`;
+}
+function txSyn(t) {
+  if (t.summary) return t.summary;
+  const m = String(t.message || '').replace(/\s+/g, ' ').trim();
+  return m.length > 60 ? m.slice(0, 58) + '…' : m;
+}
+function txRow(t) {
+  const w = txWhen(t.received), done = TX_DONE.test(t.status);
+  return `<button class="tx-row ${done ? 'done' : ''}" data-open="${t.row}">
+    <span class="tx-av">${TX_CHAT}</span>
+    <span class="tx-body">
+      <span class="tx-l1"><span class="tx-who">${esc(t.fromPretty)}</span><span class="tx-time">${esc(w.time)}</span></span>
+      <span class="tx-syn" style="display:block">${esc(txSyn(t))}</span>
+      ${txTag(t)}
+    </span></button>`;
+}
+function txCard(t) {
+  const w = txWhen(t.received), done = TX_DONE.test(t.status), human = /^NEEDS HUMAN/.test(t.note || '');
+  const note = String(t.note || '').replace(/^NEEDS HUMAN\s*·\s*/, '');
+  const head = `<div class="tx-head" data-close="1"><span class="tx-av">${TX_CHAT}</span>
+      <span class="tx-body"><span class="tx-who" style="display:block">${esc(t.fromPretty)}</span>
+      <span class="tx-sub">${esc(txDayLabel(w.day))} · ${esc(w.time)}</span></span>
+      <button class="tx-chev" data-close="1" aria-label="Collapse">${TX_UP}</button></div>`;
+  const said = `<div class="tx-lab"><span>They said</span></div><div class="tx-bub">${esc(t.message)}</div>`;
+  if (done) {
+    return `<div class="tx-open" data-row="${t.row}">${head}${said}
+      ${t.reply ? `<div class="tx-lab"><span>We replied${t.by ? ' · ' + esc(t.by) : ''}</span><em>${esc(t.sentAt || '')}</em></div>
+        <div class="tx-bub" style="background:var(--tx-soft);border-radius:16px 16px 4px 16px;margin-bottom:0">${esc(t.reply)}</div>`
+        : `<div class="tx-note">${esc(t.status)}${t.by ? ' · ' + esc(t.by) : ''}</div>`}</div>`;
+  }
+  return `<div class="tx-open" data-row="${t.row}">${head}${said}
+    <div class="tx-lab"><span>Agent draft</span><em>Tap to edit</em></div>
+    <textarea class="tx-draft" placeholder="Write a reply…">${esc(t.draft)}</textarea>
+    <div class="tx-note ${human ? 'human' : ''}">${human ? 'Needs a human · ' : ''}${esc(note || 'No note from the agent')}</div>
+    <div class="tx-redo"><input type="text" class="tx-hint" placeholder="Tell the agent what to change…"><button data-act="redraft">Redraft</button></div>
+    <div class="tx-acts">
+      <button class="tx-send" data-act="send"${t.optedOut ? ' disabled' : ''}>Approve &amp; send</button>
+      <button class="tx-skip" data-act="dismiss">No reply</button>
+    </div>
+    <div class="err"></div></div>`;
+}
+function txList(list, empty) {
+  if (!list.length) return `<p class="empty">${empty}</p>`;
+  let out = '', last = null;
+  for (const t of list) {
+    const lab = txDayLabel(txWhen(t.received).day);
+    if (lab !== last) { out += `<div class="tx-day">${esc(lab)}</div>`; last = lab; }
+    out += tx.open === t.row ? txCard(t) : txRow(t);
+  }
+  return out;
+}
+
 function txHtml() {
   if (!me.canText) return '<p class="empty">Member texts are for the front desk team.</p>';
   if (tx.error) return `<p class="empty">${esc(tx.error)}</p>`;
   if (!tx.loaded) return '<p class="empty">Loading texts…</p>';
   const r = tx.ready || {};
-  const ready = `<div class="tx-ready">Quo ${r.quo ? '✓' : '✗ not set'} · Webhook ${r.webhook ? '✓' : '✗ not set'} · Agent ${r.agent ? '✓' : '✗ not set'}</div>`;
+  const off = [['Quo', r.quo], ['Webhook', r.webhook], ['Agent', r.agent]].filter(x => !x[1]).map(x => x[0]);
+  const live = off.length ? `<span class="tx-live off">${esc(off.join(', '))} not set</span>` : '<span class="tx-live">All systems on</span>';
+  const isHuman = t => /^NEEDS HUMAN/.test(t.note || '');
+  // Waiting: needs-a-human first, then newest first (the sheet lists newest first).
+  const open = tx.list.filter(t => !TX_DONE.test(t.status));
+  const waiting = [...open.filter(isHuman), ...open.filter(t => !isHuman(t))];
+  const done = tx.list.filter(t => TX_DONE.test(t.status)).slice(0, 25);
+  const humans = open.filter(isHuman).length;
+  const top = `<div class="tx-top"><span class="tx-count">${open.length} waiting on you${humans ? ` · ${humans} need${humans === 1 ? 's' : ''} a human` : ''}</span>${live}</div>`;
+  const seg = `<div class="tx-seg" role="tablist">
+    ${[['waiting', 'Waiting', open.length], ['sent', 'Sent', 0], ['promos', 'Promos', 0]].map(([k, l, n]) =>
+      `<button data-view="${k}" class="${tx.view === k ? 'on' : ''}" role="tab" aria-selected="${tx.view === k}">${l}${n ? `<span class="n">${n}</span>` : ''}</button>`).join('')}
+  </div>`;
   const dir = `<h2 class="sec">Agent directives</h2>
     <div class="compose">
       <textarea id="tx-dir" placeholder="Standing rules for the agent, e.g. 'Holiday hours: closed Dec 25 and Jan 1.' or 'Don't mention the January promo yet.'">${esc(tx.directives)}</textarea>
       <div class="row2"><span class="sub" style="margin:0;flex:1">Used on every draft.</span><button class="send" id="tx-dir-save">Save</button></div>
       <div class="err" id="tx-dir-err"></div>
     </div>`;
-  const open = tx.list.filter(t => !/^(sent|no reply needed|opted out)$/i.test(t.status));
-  const done = tx.list.filter(t => /^(sent|no reply needed|opted out)$/i.test(t.status)).slice(0, 25);
-  const card = t => {
-    const handled = /^(sent|no reply needed|opted out)$/i.test(t.status);
-    const human = /^NEEDS HUMAN/.test(t.note || '');
-    return `<div class="tx-card ${handled ? 'handled' : ''}" data-row="${t.row}">
-      <div class="meta"><strong style="color:var(--white)">${esc(t.fromPretty)}</strong><span>${esc(t.received)}</span>
-        <span class="tx-pill ${human || t.optedOut ? 'warn' : ''}">${esc(t.optedOut && !handled ? 'Opted out' : t.status)}</span></div>
-      <p class="msg">${esc(t.message)}</p>
-      ${handled
-        ? (t.reply ? `<div class="note">Replied${t.by ? ' by ' + esc(t.by) : ''} ${esc(t.sentAt)}: ${esc(t.reply)}</div>` : (t.note ? `<div class="note">${esc(t.note)}</div>` : ''))
-        : `${t.note ? `<div class="note ${human ? 'human' : ''}">Agent: ${esc(t.note)}</div>` : ''}
-           <textarea class="tx-draft" placeholder="Write a reply…">${esc(t.draft)}</textarea>
-           <input type="text" class="tx-hint" placeholder="Tell the agent what to change, then Redraft">
-           <div class="acts">
-             <button class="go" data-act="send"${t.optedOut ? ' disabled' : ''}>Approve &amp; send</button>
-             <button data-act="redraft">Redraft</button>
-             <button data-act="dismiss">No reply needed</button>
-           </div>
-           <div class="err"></div>`}
-    </div>`;
-  };
-  return `${ready}<h2 class="sec">Waiting on you (${open.length})</h2>
-    ${open.length ? open.map(card).join('') : '<p class="empty">Nothing waiting. New texts show up here with a draft.</p>'}
-    ${promosHtml()}
-    ${dir}
-    <h2 class="sec">Recent</h2>${done.length ? done.map(card).join('') : '<p class="empty">No answered texts yet.</p>'}`;
+  let body;
+  if (tx.view === 'promos') body = promosHtml() + dir;
+  else if (tx.view === 'sent') body = txList(done, 'No answered texts yet.');
+  else body = txList(waiting, 'Nothing waiting. New texts show up here with a draft.');
+  return top + seg + body;
 }
 
 function renderTexts() {
   const el = $('#pane-texts');
   // Don't wipe a reply someone is typing when the 30-second refresh lands.
-  if (el.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+  // A tap (open, close, switch view) forces it; only the background refresh waits.
+  if (!renderTexts.force && el.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
   if (tx.editing !== null && !renderTexts.force) return;   // don't wipe a promo mid-edit
   renderTexts.force = false;
   el.innerHTML = txHtml();
+  // Grow the draft box to fit the whole reply (Safari lacks field-sizing).
+  el.querySelectorAll('textarea.tx-draft').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; });
 }
 
 async function loadTexts() {
@@ -1901,6 +2027,9 @@ function startTexts() {
   if (me.canText) tx.timer = setInterval(() => { if (!document.hidden) loadTexts(); }, 30000);
 }
 
+$('#pane-texts').addEventListener('input', e => {
+  const t = e.target.closest('textarea.tx-draft'); if (t) { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; }
+});
 $('#pane-texts').addEventListener('click', async e => {
   const pb = e.target.closest('[data-pr]');
   if (pb) {
@@ -1937,8 +2066,14 @@ $('#pane-texts').addEventListener('click', async e => {
     } catch (err) { $('#tx-dir-err').textContent = err.message; b.textContent = 'Save'; }
     b.disabled = false; return;
   }
-  const btn = e.target.closest('.tx-card [data-act]'); if (!btn) return;
-  const card = btn.closest('.tx-card'), row = Number(card.dataset.row), act = btn.dataset.act;
+  const vb = e.target.closest('[data-view]');
+  if (vb) { tx.view = vb.dataset.view; tx.open = null; tx.editing = null; renderTexts.force = true; return renderTexts(); }
+  const ob = e.target.closest('[data-open]');
+  if (ob) { tx.open = Number(ob.dataset.open); renderTexts.force = true; renderTexts();
+    const c = $('#pane-texts .tx-open'); if (c) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+  if (e.target.closest('[data-close]')) { tx.open = null; renderTexts.force = true; return renderTexts(); }
+  const btn = e.target.closest('.tx-open [data-act]'); if (!btn) return;
+  const card = btn.closest('.tx-open'), row = Number(card.dataset.row), act = btn.dataset.act;
   const err = card.querySelector('.err'); err.textContent = '';
   const label = btn.textContent; btn.disabled = true;
   try {
@@ -1954,7 +2089,8 @@ $('#pane-texts').addEventListener('click', async e => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json(); if (!r.ok) throw new Error(d.error);
     document.activeElement && document.activeElement.blur();
-    await loadTexts();
+    if (act !== 'redraft') tx.open = null;   // sent or dismissed: fold it away; a redraft stays open
+    renderTexts.force = true; await loadTexts();
   } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = label; }
 });
 

@@ -63,7 +63,7 @@ function knowledgeText() {
 }
 
 const TAB = 'Texts';
-const HEADERS = ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note'];
+const HEADERS = ['ID', 'Received', 'From', 'Message', 'Status', 'Draft', 'Reply', 'Handled By', 'Sent At', 'Agent Note', 'Summary'];
 const C = Object.fromEntries(HEADERS.map((h, i) => [h, i]));
 const COL = i => String.fromCharCode(65 + i);
 
@@ -185,7 +185,7 @@ module.exports = function mountTexts(app, deps) {
       '- Never invent facts: class times, prices, billing amounts, policies or promises you were not given. If the reply needs one, write the reply with a [bracketed placeholder] and say so in the note.',
       '- Billing, refunds, cancellations, injuries, complaints or anything sensitive: draft a short, warm holding reply and flag it for a human.',
       '- Do not ask for card numbers or passwords, ever.',
-      'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check"}',
+      'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check", "summary": "what the member wants, in 3 to 7 plain words for the inbox, e.g. Asking class times and price"}',
       schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
       promoBlock,
       knowledgeText() ? `\nGauntlet knowledge base (the studio's facts, prices, policies, stock answers and judgment rules; use it). It was written for an agent that sends on its own, but here staff approve every draft: where it says to "check with the team" on a fact you don't have, write the full reply with a [bracketed placeholder] for that fact and name it in the note, instead of a vague holding reply. Its intent labels, lead stages, source notes and owner checklist are internal; never put them in a reply. Live promotions come from the promotions list above, not from this document.\n\n${knowledgeText()}` : '',
@@ -216,7 +216,7 @@ module.exports = function mountTexts(app, deps) {
     const start = text.indexOf('{'), end = text.lastIndexOf('}');
     try {
       const j = JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
-      return { reply: String(j.reply || ''), note: (j.needs_human ? 'NEEDS HUMAN · ' : '') + String(j.note || '') };
+      return { reply: String(j.reply || ''), note: (j.needs_human ? 'NEEDS HUMAN · ' : '') + String(j.note || ''), summary: String(j.summary || '').slice(0, 80) };
     } catch {
       return { reply: text, note: `Agent answered without the expected format (stop: ${d.stop_reason || 'unknown'}); check the draft.` };
     }
@@ -227,7 +227,7 @@ module.exports = function mountTexts(app, deps) {
     const r = all.find(x => x.row === row);
     if (!r) throw new Error('That text is gone from the sheet.');
     const d = await draftFor(all, r, hint);
-    await setCells(row, { Draft: d.reply, 'Agent Note': d.note, Status: d.reply ? 'Draft ready' : 'Needs reply' });
+    await setCells(row, { Draft: d.reply, 'Agent Note': d.note, Status: d.reply ? 'Draft ready' : 'Needs reply', ...(d.summary ? { Summary: d.summary } : {}) });
     return d;
   }
 
@@ -350,7 +350,7 @@ module.exports = function mountTexts(app, deps) {
         texts: all.reverse().slice(0, 100).map(r => ({
           row: r.row, received: r.Received, from: r.From, fromPretty: pretty(r.From),
           message: r.Message, status: r.Status, draft: r.Draft, reply: r.Reply,
-          by: r['Handled By'], sentAt: r['Sent At'], note: r['Agent Note'],
+          by: r['Handled By'], sentAt: r['Sent At'], note: r['Agent Note'], summary: r.Summary,
           optedOut: optedOut(all, r.From),
         })),
         directives: getSettings()[DIRECTIVES_KEY] || '',
