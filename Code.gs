@@ -70,6 +70,7 @@ function doPost(e) {
       case 'update': return json({ ok: update(id, body.tab, body.range, body.values) });
       case 'append': return json({ ok: append(id, body.tab, body.row, body.notify) });
       case 'delete': return json({ ok: deleteRow(id, body.tab, body.rowIndex) });
+      case 'copyTab': return json({ ok: copyTab(id, body.template, body.name, body.blocks) });
       default:       return json({ error: 'unknown_action' });
     }
   } catch (err) {
@@ -81,7 +82,7 @@ function doPost(e) {
  * Health check you can hit in a browser. Reports which build is live, so a
  * stale deployment is visible in one glance instead of being guessed at.
  */
-const BUILD = 'build-5';
+const BUILD = 'build-6';
 
 function doGet() {
   // Names the curriculum sheet it's actually reading, so a stale deployment
@@ -91,7 +92,32 @@ function doGet() {
   catch (err) { curriculum = 'UNREADABLE (' + SHEETS.curriculum + ')'; }
   return ContentService.createTextOutput(
     'gauntlet bridge ok — ' + BUILD + ' — curriculum: ' + curriculum +
-    ' — actions: tabs, grid, update, append, delete');
+    ' — actions: tabs, grid, update, append, delete, copyTab');
+}
+
+/**
+ * Monthly rollover: a new month tab that looks exactly like `template` (the
+ * current month), emptied, with formatting for `blocks` week blocks. The
+ * server fills in the values. Week blocks are 12 rows starting at row 4,
+ * which is how every month tab is laid out. Does nothing if `name` exists.
+ */
+function copyTab(id, template, name, blocks) {
+  const ss = SpreadsheetApp.openById(id);
+  if (ss.getSheetByName(name)) return true;
+  const src = ss.getSheetByName(template);
+  if (!src) throw new Error('no tab named ' + template);
+  const sh = src.copyTo(ss).setName(name);
+  ss.setActiveSheet(sh);
+  ss.moveActiveSheet(src.getIndex() + 1);
+  sh.getDataRange().clearContent();
+  const BLOCK = 12, FIRST = 4, cols = Math.max(6, sh.getLastColumn());
+  const have = Math.ceil((src.getLastRow() - FIRST + 1) / BLOCK);
+  const model = sh.getRange(FIRST + (Math.max(have, 1) - 1) * BLOCK, 1, BLOCK, cols);
+  for (let b = have; b < (blocks || 0); b++) {
+    model.copyFormatToRange(sh, 1, cols, FIRST + b * BLOCK, FIRST + b * BLOCK + BLOCK - 1);
+  }
+  SpreadsheetApp.flush();
+  return true;
 }
 
 function tabs(id) {

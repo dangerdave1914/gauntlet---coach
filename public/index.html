@@ -3701,6 +3701,21 @@ async function openAdvanced() {
     <p class="sub" style="margin-top:14px">Only admins see this. Full logs live in DigitalOcean → Runtime Logs.</p>`);
   $('#adv-back').onclick = openSettings;
   $('#adv-re').onclick = openAdvanced;
+  // Next month's programming: a manual "build it now" when it's missing.
+  const nm = [...sheet.querySelectorAll('.adv-chk')].find(x => /Next month/.test(x.textContent));
+  if (nm && /builds itself|should exist/.test(nm.textContent)) {
+    const btn = document.createElement('button');
+    btn.className = 'adv-open'; btn.style.marginTop = '8px'; btn.innerHTML = '<span>Build it now</span><small>copies from 6 months back</small>';
+    btn.onclick = async () => {
+      btn.disabled = true; btn.querySelector('span').textContent = 'Building…';
+      try {
+        const r = await fetch(`/api/admin/rollover?email=${encodeURIComponent(identity())}`, { method: 'POST' });
+        const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || d.detail);
+        btn.querySelector('span').textContent = d.detail || 'Done'; setTimeout(openAdvanced, 1500);
+      } catch (e) { btn.querySelector('span').textContent = 'Failed: ' + e.message; btn.disabled = false; }
+    };
+    nm.querySelector('div').appendChild(btn);
+  }
 }
 
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }

@@ -33,6 +33,10 @@
  *   ADMINS               who sees Settings → Advanced (health checks, portals,
  *                        recent errors). Defaults to OWNER_EMAIL + ANNOUNCERS
  *   DO_APP_URL, QUO_APP_URL (optional) exact links for the admin portals
+ *
+ * Monthly rollover (rollover.js): a week before a month's first week starts,
+ * next month's programming tab is built from the month six back. Closed days
+ * go in the app Settings tab under the key "Closed dates", e.g. 01/01, 07/04.
  *   PORT                 (App Platform sets this automatically)
  */
 
@@ -2252,6 +2256,13 @@ app.get('/api/members/probe', async (req, res) => {
 const ADMINS = emails(process.env.ADMINS).length ? emails(process.env.ADMINS) : [...new Set([OWNER_EMAIL, ...ANNOUNCERS])];
 function isAdmin(email) { return ADMINS.includes(String(email || '').toLowerCase().trim()); }
 const STARTED = new Date();
+const rollover = require('./rollover')({
+  rpc, grid, updateRange, tabNames, sheet: PROGRAMMING, today: gymToday,
+  closedDates: () => String((cache.settings || {})['Closed dates'] || '').split(/[,\s]+/).map(s => s.trim())
+    .filter(Boolean).map(s => s.replace(/^(\d{1,2})\/(\d{1,2}).*$/, (_, m, d) => m.padStart(2, '0') + '/' + d.padStart(2, '0'))),
+  log: m => console.log(m),
+});
+if (SCRIPT_URL && SCRIPT_SECRET) rollover.start();
 const REPO = 'https://github.com/dangerdave1914/gauntlet---coach';
 const LINKS = {
   doApp: process.env.DO_APP_URL || 'https://cloud.digitalocean.com/apps',
@@ -2314,6 +2325,22 @@ async function healthChecks() {
       return { ok: kb > 0, detail: `Model ${model} · knowledge base ${kb ? Math.round(kb / 1024) + ' KB loaded' : 'MISSING'}.`,
         fix: { label: 'Edit the knowledge base on GitHub', url: `${REPO}/blob/main/agent/knowledge.md` } };
     }),
+    check('Next month\'s programming', async () => {
+      const st = await within(rollover.status(), 10000, 'The sheet');
+      const lr = st.last && st.last.result;
+      if (lr && !lr.ok) return { ok: false, detail: lr.detail, fix: { label: 'Programming sheet', url: LINKS.programming } };
+      if (st.existing) {
+        const g = await within(grid(PROGRAMMING, st.existing), 10000, 'The sheet');
+        const links = g.filter(r => /^tv link$/i.test(String(r[0] || '').trim()));
+        const total = links.length * 5, filled = links.reduce((n, r) => n + r.slice(1, 6).filter(c => String(c || '').trim()).length, 0);
+        return { ok: true, detail: `${st.existing} is built · TV links filled for ${filled} of ${total} days.`,
+          fix: { label: `Open ${st.existing}`, url: LINKS.programming } };
+      }
+      if (st.due) return { ok: false, detail: `${st.target} should exist by now but doesn't. ${!st.source ? `There's no ${st.sourceMonth} tab to copy it from.` : 'Use Build it now below.'}`,
+        fix: { label: 'Programming sheet', url: LINKS.programming } };
+      return { ok: true, detail: `${st.target} builds itself on ${st.buildOn} from ${st.source || st.sourceMonth + ' (tab missing!)'}.`,
+        fix: { label: 'Programming sheet', url: LINKS.programming } };
+    }),
     check('Lobby TV', async () => {
       const r = await within(fetch(TV_URL, { method: 'GET' }), 8000, 'The TV Worker');
       return r.status < 500 ? { ok: true, detail: `Worker answering at ${TV_URL.replace(/^https?:\/\//, '')}.` }
@@ -2321,6 +2348,12 @@ async function healthChecks() {
     }).then(r => r.ok ? r : { ...r, fix: r.fix || { label: 'Cloudflare dashboard', url: LINKS.cloudflare } }),
   ]);
 }
+
+app.post('/api/admin/rollover', async (req, res) => {
+  if (!isAdmin(req.query.email)) return res.status(403).json({ error: 'Admins only.' });
+  try { res.json(await rollover.run({ force: true })); }
+  catch (e) { console.error('rollover failed:', e.message); res.status(500).json({ error: e.message }); }
+});
 
 app.get('/api/admin', async (req, res) => {
   if (!isAdmin(req.query.email)) return res.status(403).json({ error: 'Admins only.' });
