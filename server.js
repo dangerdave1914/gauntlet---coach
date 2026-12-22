@@ -2260,7 +2260,8 @@ const ONDEMAND_KEY = 'TV on demand';
 let onDemand;   // undefined until loaded from Settings; null = schedule
 function currentOnDemand() {
   if (onDemand === undefined) {
-    try { onDemand = JSON.parse((cache.settings || {})[ONDEMAND_KEY] || 'null'); } catch { onDemand = null; }
+    if (!cache.settings) return null;   // just restarted: settings not read yet, ask again shortly
+    try { onDemand = JSON.parse(cache.settings[ONDEMAND_KEY] || 'null'); } catch { onDemand = null; }
   }
   if (onDemand && onDemand.until && Date.now() > Date.parse(onDemand.until)) onDemand = null;
   return onDemand;
@@ -2273,7 +2274,7 @@ function saveOnDemand(v) {
 function canvaEmbed(cell) {
   const m = String(cell || '').match(/(https:\/\/www\.canva\.com\/design\/[^\s?#]+)\S*(?:\s+(\d+))?/);
   if (!m) return null;
-  const base = m[1].replace(/\/(edit|view)$/, '') + '/view';
+  const base = m[1].replace(/[.,;:)\]]+$/, '').replace(/(\/(edit|view)\.?)+$/i, '') + '/view';
   const page = m[2] || (String(cell).match(/#(\d+)/) || [])[1] || '';
   return { url: m[1], page, embed: base + '?embed' + (page ? '#' + page : '') };
 }
@@ -2313,7 +2314,8 @@ async function tvLibrary(fresh) {
     }
     flush();
   });
-  items.sort((x, y) => y.order - x.order);   // newest month first
+  // Newest month first; inside a month, in calendar order (Week 1 Monday first).
+  items.sort((x, y) => Math.floor(y.order / 1000) - Math.floor(x.order / 1000) || x.order - y.order);
   libCache = { at: Date.now(), body: { items, tabs } };
   return libCache.body;
 }

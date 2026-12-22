@@ -1686,7 +1686,7 @@ async function stopOnDemand() {
 }
 function odItem(it) {
   const open = od.open === it.id;
-  const sub = [it.day && it.date ? it.day.slice(0, 3) + ' ' + it.date : it.day, it.focus || it.series, it.page ? 'page ' + it.page : ''].filter(Boolean).join(' · ');
+  const sub = [it.week, it.day && it.date ? it.day.slice(0, 3) + ' ' + it.date : it.day, it.focus || it.series, it.page ? 'page ' + it.page : ''].filter(Boolean).join(' · ');
   return `<div class="odi ${open ? 'open' : ''}" data-id="${esc(it.id)}"><button data-pick="1"><b>${esc(it.name)}</b><span>${esc(sub)}</span></button>
     ${open ? `<div class="det">
       ${it.warmup ? `<h5>Warm-up</h5><pre>${esc(it.warmup)}</pre>` : ''}
