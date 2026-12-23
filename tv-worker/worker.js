@@ -31,7 +31,7 @@
 
 /* Bump when the screen's own code changes: open screens see a new version in
    /tv-data and reload themselves between classes (never during one). */
-const TV_VERSION = "2026-12-22-ondemand";
+const TV_VERSION = "2026-12-22-ondemand-2";
 
 const TV = `<!DOCTYPE html>
 <html lang="en">
@@ -344,6 +344,11 @@ const TV = `<!DOCTYPE html>
        now, whatever the class windows say, until they tap Back to schedule or its
        time runs out. Then everything above takes over again, unchanged. */
     var od = data && data.ondemand;
+    /* Check with the coach app failed: keep showing what we had. Only a clear
+       "nothing on demand" (Back to schedule, or the timer) takes it down. */
+    if (!od && data && data.odUnknown && tick.odLast) od = tick.odLast;
+    if (od && od.embed) tick.odLast = od;
+    else if (data && !data.odUnknown) tick.odLast = null;
     if (od && od.embed && !(FORCE || TEST_DAY || TEST_DATE)){
       embed = od.embed; want = true;
       if (tick.od !== od.embed){ tick.od = od.embed; report("ondemand_on", { label: od.label || "" }); }
@@ -384,7 +389,8 @@ const TV = `<!DOCTYPE html>
         } else {
           /* Same day: never trade a workout we have for an answer without one. */
           var keep = data && data.embed && !d.embed && data.date === d.date;
-          if (keep) report("kept_workout", { date: d.date });
+          if (keep){ report("kept_workout", { date: d.date });
+            data.ondemand = d.ondemand; data.odUnknown = d.odUnknown; data.v = d.v; }
           else data = d;
           /* New screen code deployed: reload, but only when nothing is up. */
           if (d.v && d.v !== MY_VERSION && !activeWindow() && !(d.ondemand && d.ondemand.embed)){
@@ -1287,25 +1293,30 @@ function chicagoIso() { return isoDate(chicagoToday()); }
    (its On demand button). Asked at most every 5 seconds. If the app is slow or
    down, the answer is "nothing", so the regular schedule always runs. */
 const COACH_URL_DEFAULT = "https://gauntletstaff-app-5lwt7.ondigitalocean.app";
-let OD_CACHE = { at: 0, val: null };
+/* Only a real answer from the coach app changes the on-demand state. A slow or
+   failed check keeps the last known answer ("unknown"), so a network hiccup
+   never knocks an on-demand workout off the screen. */
+let OD_CACHE = { at: 0, val: null, okAt: 0 };
 async function onDemand(env) {
-  if (Date.now() - OD_CACHE.at < 5000) return OD_CACHE.val;
-  let val = null;
+  if (Date.now() - OD_CACHE.at < 5000) return OD_CACHE;
   try {
     const base = (env && env.COACH_URL) || COACH_URL_DEFAULT;
-    const r = await fetch(base + "/api/tv/now", { signal: AbortSignal.timeout(2500), cf: { cacheTtl: 0 } });
+    const r = await fetch(base + "/api/tv/now", { signal: AbortSignal.timeout(6000), cf: { cacheTtl: 0 } });
+    if (!r.ok) throw new Error("coach app HTTP " + r.status);
     const d = await r.json();
+    let val = null;
     if (d && d.mode === "ondemand" && /^https:\/\/www\.canva\.com\/design\//.test(d.embed || "")) {
       val = { embed: d.embed, label: String(d.label || "").slice(0, 120), until: d.until || null, by: d.by || "" };
-    }
+    } else if (!d || d.mode !== "schedule") throw new Error("coach app answer unclear: " + (d && d.mode));
     if ((val && val.embed) !== (OD_CACHE.val && OD_CACHE.val.embed)) {
       log(val ? "ondemand_set" : "ondemand_cleared", { clock: chicagoClock(), label: val ? val.label : "" });
     }
+    OD_CACHE = { at: Date.now(), val, okAt: Date.now() };
   } catch (e) {
-    val = null;   // coach app unreachable: schedule wins
+    log("ondemand_check_failed", { clock: chicagoClock(), error: String(e.message || e).slice(0, 120) });
+    OD_CACHE = { at: Date.now(), val: OD_CACHE.val, okAt: OD_CACHE.okAt };
   }
-  OD_CACHE = { at: Date.now(), val };
-  return val;
+  return OD_CACHE;
 }
 
 function json(obj, status) {
@@ -1359,11 +1370,14 @@ export default {
         const q = (url.searchParams.get("day") || "").toLowerCase();
         const force = DAYS.find(d => d.toLowerCase() === q);
         if (force) return json(await tvData(env, dateThisWeek(force)));
-        const od = await onDemand(env);
+        const o = await onDemand(env);
+        const od = o.val;
+        // "Unknown" when the last check failed: the screen keeps whatever it shows.
+        const odx = { v: TV_VERSION, odUnknown: o.okAt < o.at };
         let live;
         try { live = await tvData(env, ""); }
-        catch (e) { if (od) return json({ date: chicagoIso(), windows: [], embed: "", ondemand: od }); throw e; }
-        return json(Object.assign({}, live, od ? { ondemand: od } : {}, { v: TV_VERSION }));
+        catch (e) { if (od) return json(Object.assign({ date: chicagoIso(), windows: [], embed: "", ondemand: od }, odx)); throw e; }
+        return json(Object.assign({}, live, od ? { ondemand: od } : {}, odx));
       } catch (err) {
         return json({ error: String(err.message || err) }, 500);
       }

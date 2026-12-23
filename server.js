@@ -2409,8 +2409,11 @@ app.get('/api/tv/library', async (req, res) => {
 
 /** What the TV should show right now. Public: the TV page reads it. */
 app.get('/api/tv/now', (req, res) => {
-  const o = currentOnDemand();
   res.set('Cache-Control', 'no-store');
+  // Just restarted and the saved choice isn't read yet: say so, rather than
+  // "schedule", so the TV keeps showing whatever it has instead of flickering.
+  if (onDemand === undefined && !cache.settings) return res.status(503).json({ mode: 'unknown' });
+  const o = currentOnDemand();
   res.json(o ? { mode: 'ondemand', embed: o.embed, label: o.label, by: o.by, until: o.until || null, at: o.at }
              : { mode: 'schedule', lobby: `${TV_URL}/lobby.html` });
 });
