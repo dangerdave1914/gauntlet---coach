@@ -2094,47 +2094,52 @@ async function setMemberPhoto(cid, dataUrl) {
   if (!m) throw new Error('That photo didn\'t come through as an image.');
   const before = await userRecord(uid);
   const ph = photoOf((before && before.attributes) || {});
-  if (!ph.field) {
-    const keys = Object.keys((before && before.attributes) || {}).join(', ');
-    const err = new Error('Mariana Tek\'s member record has no photo field the app can see. Fields: ' + keys);
-    err.code = 'NO_FIELD'; throw err;
-  }
-  const fields = [...new Set([ph.field, ph.field.replace(/_url$/i, ''), ...ph.fields])];
+  // This account's member record came back without a photo field (Dec 2026)
+  // although Mariana Tek documents profile_image, so an unseen field isn't
+  // proof it can't be set: try the documented name before giving up.
+  const seen = !!ph.field;
+  const fields = seen ? [...new Set([ph.field, ph.field.replace(/_url$/i, ''), ...ph.fields])] : ['profile_image'];
   const path = `/users/${encodeURIComponent(uid)}`;
-  const send = async (method, body, contentType) => {
-    const res = await fetch(BASE + path, { method,
+  const clean = t => t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const send = async (method, to, body, contentType) => {
+    const res = await fetch(BASE + to, { method,
       headers: { Authorization: `Bearer ${KEY}`, Accept: 'application/vnd.api+json', ...(contentType ? { 'Content-Type': contentType } : {}) },
       body, signal: AbortSignal.timeout(30000) });
     const text = await res.text();
-    return { status: res.status, ok: res.ok, text: text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) };
+    let json = null; try { json = JSON.parse(text); } catch {}
+    return { status: res.status, ok: res.ok, json, text: clean(text) };
   };
+  const form = name => {
+    const fd = new FormData();
+    fd.append(name, new Blob([Buffer.from(m[2], 'base64')], { type: m[1] }), 'photo.' + m[1].split('/')[1].replace('jpeg', 'jpg'));
+    return fd;
+  };
+  const asJson = fields.map(f => ({ label: `json ${f}`, run: () => send('PATCH', path,
+    JSON.stringify({ data: { type: 'users', id: String(uid), attributes: { [f]: dataUrl } } }), 'application/vnd.api+json') }));
+  const asFile = fields.map(f => ({ label: `file ${f}`, run: () => send('PATCH', path, form(f), null) }));
+  // Named after the member-side upload; the staff side may or may not have it.
+  const asUpload = [{ label: 'upload_profile_image', run: () => send('POST', `${path}/upload_profile_image`, form('profile_image_file'), null) }];
+  const attempts = seen ? [...asJson, ...asFile, ...asUpload] : [...asFile, ...asUpload, ...asJson];
+
   const tries = [];
-  const attempts = [];
-  for (const f of fields) {
-    attempts.push({ label: `PATCH json ${f}`, run: () => send('PATCH',
-      JSON.stringify({ data: { type: 'users', id: String(uid), attributes: { [f]: dataUrl } } }), 'application/vnd.api+json') });
-  }
-  for (const f of fields) {
-    attempts.push({ label: `PATCH upload ${f}`, run: () => {
-      const fd = new FormData();
-      fd.append(f, new Blob([Buffer.from(m[2], 'base64')], { type: m[1] }), 'photo.' + (m[1].split('/')[1] === 'jpeg' ? 'jpg' : m[1].split('/')[1]));
-      return send('PATCH', fd, null);
-    } });
-  }
+  let accepted = false;
   for (const a of attempts) {
     let r;
     try { r = await a.run(); } catch (e) { tries.push(`${a.label}: ${e.message}`); continue; }
-    if (!r.ok) { tries.push(`${a.label}: ${r.status} ${r.text}`); if (r.status === 401 || r.status === 403) break; continue; }
+    if (!r.ok) { tries.push(`${a.label}: ${r.status} ${r.text}`); if (r.status === 401) break; continue; }
+    // Saved only if a new photo shows, in the re-read record or the answer itself.
+    const echoed = photoOf((r.json && r.json.data && r.json.data.attributes) || {});
     const after = photoOf(((await userRecord(uid)) || {}).attributes || {});
-    if (after.url && after.url !== ph.url) {
-      console.log(`member photo ${uid}: ${a.label} ok`);
-      return { ok: true, photo: after.url, via: a.label };
-    }
-    tries.push(`${a.label}: accepted but the profile photo didn't change`);
+    const url = [after.url, echoed.url].find(u => u && u !== ph.url);
+    if (url) { console.log(`member photo ${uid}: ${a.label} ok`); return { ok: true, photo: url, via: a.label }; }
+    accepted = true;
+    tries.push(`${a.label}: ${r.status}, no photo shown`);
   }
-  console.log(`member photo ${uid}: failed`, tries);
-  const err = new Error('Mariana Tek didn\'t take the photo: ' + tries.join(' | '));
-  err.tried = tries; throw err;
+  console.error(`member photo: not confirmed. ${tries.join(' | ')}`);
+  const err = new Error((accepted
+    ? 'Not confirmed. Mariana Tek answered OK but isn\'t showing the app a photo. Check this member\'s profile in Mariana Tek.'
+    : 'Mariana Tek didn\'t take the photo.') + ' Details: ' + tries.join(' | '));
+  err.code = accepted ? 'UNCONFIRMED' : 'REFUSED'; err.tried = tries; throw err;
 }
 
 module.exports = { memberCard, setMemberPhoto, pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
