@@ -2790,7 +2790,7 @@ function paintCard() {
   const contact = c ? [c.phone && `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>`, c.email && `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>`].filter(Boolean).join(' · ') : '';
   const shotBar = mc.shot
     ? `<div class="mc-shot"><button id="mc-retake">Retake</button><button class="primary" id="mc-use" ${mc.shot.busy ? 'disabled' : ''}>${mc.shot.busy ? 'Saving…' : 'Use this photo'}</button></div>
-       ${mc.shot.msg ? `<p class="${mc.shot.ok ? 'sub' : 'err'}" style="margin-top:6px">${esc(mc.shot.msg)}</p>` : ''}`
+       ${mc.shot.msg ? `<p class="${mc.shot.ok ? 'sub' : 'err'}" style="margin-top:6px;overflow-wrap:anywhere">${esc(mc.shot.msg)}</p>` : ''}`
     : `<label class="mc-cam">📷 ${photo ? 'Retake photo' : 'Assign photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>`;
   $('#sheet').innerHTML = `
     <div class="mc-top">${face}<div><h2 style="margin:0">${esc(name)}</h2><div class="when">${contact}</div></div></div>
@@ -2828,7 +2828,7 @@ async function sendShot() {
     const r = await fetch('/api/members/photo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: me.email, cid: mc.pre.cid, image: shot.url }) });
     const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
-    if (mc.card) mc.card.photo = d.photo;
+    if (mc.card) mc.card.photo = d.photo || shot.url;
     mc.shot = null; paintCard();
     $('#sheet').insertAdjacentHTML('afterbegin', '<p class="sub" style="color:#36C48C;margin:0 0 8px">Photo saved to Mariana Tek.</p>');
   } catch (e) { shot.busy = false; shot.ok = false; shot.msg = e.message; paintCard(); }
