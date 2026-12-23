@@ -294,6 +294,7 @@ async function day(date, { fresh = false } = {}) {
     p.tier = n == null ? null : tierFor(n);
     p.nextMilestone = n == null ? null : nextMilestone(n);
     if (p.rid) known.set(p.rid, { uid: p.uid, date, status: p.status });
+    p.cid = p.uid ? tokenFor(p.uid) : null;   // opaque code, for the photo popup
     delete p.uid;                      // Mariana Tek's user IDs stay on the server
   }
   const value = {

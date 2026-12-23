@@ -108,6 +108,11 @@ Only emails on the Staff tab get rosters, and only first name + last initial
 leave the server. That's still typed-email identity, so put Cloudflare Access in
 front before relying on it.
 
+### Tap a name
+
+Tapping a name on a class list shows that member's Mariana Tek photo, with
+**Profile** and, for people booked today, **Check in**.
+
 ### Assign photo
 
 Members → **Assign photo** finds a member by name or email and opens their card
