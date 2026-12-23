@@ -594,6 +594,7 @@ input[type=email]{
 .odi>button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--white);padding:12px 14px;font:inherit;cursor:pointer}
 .odi>button b{display:block;font-size:calc(15px * var(--fs))}
 .odi>button span{display:block;font-size:calc(12px * var(--fs));color:var(--chalk);margin-top:2px}
+.odi .odlive{font-style:normal;font-size:calc(11px * var(--fs));font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:#FF3B5C;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:middle}
 .odi.open{border-color:#0DD1FF;box-shadow:0 3px 14px rgba(26,153,255,.2)}
 .odi .det{padding:0 14px 14px}
 .odi .det h5{margin:10px 0 4px;font:600 calc(11px * var(--fs)) Inter,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--chalk)}
@@ -1725,7 +1726,8 @@ async function stopOnDemand() {
 function odItem(it) {
   const open = od.open === it.id;
   const sub = [it.week, it.day && it.date ? it.day.slice(0, 3) + ' ' + it.date : it.day, it.focus || it.series, it.page ? 'page ' + it.page : ''].filter(Boolean).join(' · ');
-  return `<div class="odi ${open ? 'open' : ''}" data-id="${esc(it.id)}"><button data-pick="1"><b>${esc(it.name)}</b><span>${esc(sub)}</span></button>
+  const live = od.now && od.now.mode === 'ondemand' && od.now.embed === it.embed;
+  return `<div class="odi ${open ? 'open' : ''}" data-id="${esc(it.id)}"><button data-pick="1"><b>${esc(it.name)}${live ? ' <em class="odlive">Live</em>' : ''}</b><span>${esc(sub)}</span></button>
     ${open ? `<div class="det">
       ${it.warmup ? `<h5>Warm-up</h5><pre>${esc(it.warmup)}</pre>` : ''}
       ${it.workout ? `<h5>Workout</h5><pre>${esc(it.workout)}</pre>` : ''}
@@ -1744,6 +1746,7 @@ function renderODList() {
   $('#odl').innerHTML = html || '<p class="sub">No workouts with a TV link match that.</p>';
 }
 async function openOnDemand() {
+  od.open = null;   // every visit starts with the library collapsed
   $('#dlg').showModal();
   $('#sheet').innerHTML = `<h2>On demand</h2>
     <p class="sub">Every workout with a Canva link in the Programming sheet. Tap one to see it, then put it on the TV.</p>
@@ -1768,7 +1771,7 @@ async function openOnDemand() {
         const r = await fetch(`/api/tv/now?email=${encodeURIComponent(identity())}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ embed: it.embed, label: it.name + (it.date ? ' · ' + it.date : ''), minutes: od.mins }) });
         const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Server error');
-        btn.textContent = 'On the TV ✓'; setTimeout(() => { $('#dlg').close(); renderOD(); }, 700);
+        btn.textContent = 'On the TV ✓'; od.open = null; setTimeout(() => { $('#dlg').close(); renderOD(); }, 700);
       } catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Show on TV now'; }
     }
   };
