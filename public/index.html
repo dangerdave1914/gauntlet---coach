@@ -508,6 +508,7 @@ button.wk-card:active{filter:brightness(1.3)}
 .ms-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
 .ms-row.on{border-color:var(--blue);box-shadow:0 0 0 2px var(--blue)}
 .ms-row button{flex:none;padding:8px 14px;border-radius:8px;border:0;background:var(--blue);color:#fff;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
+.ph-assign{display:block;width:100%;margin:0 0 12px;padding:11px;border-radius:9px;border:1px solid var(--blue);background:transparent;color:var(--blue);font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
 .ms-note{color:var(--chalk);font-size:calc(13px * var(--fs));margin:4px 2px}
 .phours-btn{display:block;width:100%;margin:-4px 0 12px;padding:9px;border-radius:9px;border:1px solid #36C48C;background:rgba(54,196,140,.12);color:#36C48C;
   font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;cursor:pointer}
@@ -2353,7 +2354,8 @@ function renderMembers() {
   const tog = `<div class="viewtog" id="memtog">
       <button data-mv="classes" aria-pressed="${members.view === 'classes'}">Classes</button>
       <button data-mv="privates" aria-pressed="${members.view === 'privates'}">Privates</button>
-    </div>`;
+    </div>
+    <button class="ph-assign" id="ph-assign">📷 Assign photo</button>`;
   if (members.view === 'privates') { pane.innerHTML = tog + privatesHtml(); return; }
 
   const d = members.data;
@@ -2474,18 +2476,20 @@ function msResultsHtml(st, withBook) {
   if (!st.results) return '';
   const s0 = st.status;
   const loadingNote = s0 && !s0.ready ? `<p class="ms-note">Still loading the member list from Mariana Tek (${s0.loaded}${s0.total ? ' of ' + s0.total : ''})… results will fill in.</p>` : '';
-  if (!st.results.length) return loadingNote || `<p class="ms-note">No member matches "${esc(st.q)}".</p>`;
+  if (!st.results.length) return loadingNote || (st.checking
+    ? '<p class="ms-note">Not on the list yet. Checking Mariana Tek for new sign-ups…</p>' : '') || `<p class="ms-note">No member matches "${esc(st.q)}".</p>`;
   return loadingNote + st.results.map(m => `<div class="ms-row ${st.picked === m.cid ? 'on' : ''}" data-mcid="${esc(m.cid)}">
       <div><b>${esc(m.name)}</b><div class="when">${esc(m.email)}</div>
-        <div class="when" style="font-style:normal;color:${m.pack === undefined ? 'var(--chalk)' : m.pack && m.pack.left > 0 ? 'var(--white)' : 'var(--warn)'}">${esc(packText(m))}</div></div>
+        ${st.noPacks ? '' : `<div class="when" style="font-style:normal;color:${m.pack === undefined ? 'var(--chalk)' : m.pack && m.pack.left > 0 ? 'var(--white)' : 'var(--warn)'}">${esc(packText(m))}</div>`}</div>
       ${withBook ? `<button data-msbook="${esc(m.cid)}">Book</button>` : ''}</div>`).join('')
     + (st.more ? `<p class="ms-note">${st.more} more: keep typing to narrow it down.</p>` : '');
 }
 function msSearch(st, q, paint) {
   st.q = q; clearTimeout(msTimer);
-  if (!q.trim()) { st.results = null; st.loading = false; st.error = ''; st.status = null; return paint(); }
+  if (!q.trim()) { msSeq++; st.results = null; st.loading = false; st.error = ''; st.status = null; return paint(); }
   const seq = ++msSeq;
-  msTimer = setTimeout(async () => {
+  let polls = 0;
+  const run = async () => {
     try {
       const r = await fetch(`/api/members/search?email=${encodeURIComponent(me.email)}&q=${encodeURIComponent(q.trim())}`);
       const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
@@ -2495,7 +2499,11 @@ function msSearch(st, q, paint) {
       st.results = (d.results || []).map(m => had.has(m.cid) && had.get(m.cid).pack !== undefined
         ? { ...m, pack: had.get(m.cid).pack, packError: had.get(m.cid).packError } : m);
       st.more = d.more || 0; st.status = d.status || null; st.error = ''; st.loading = false;
+      // While the server is still looking for new sign-ups, ask again (2 min at most).
+      st.checking = !!(d.status && d.status.checking) && polls < 48;
+      if (st.checking) { polls++; msTimer = setTimeout(run, 2500); }
       paint();
+      if (st.noPacks) return;
       const need = st.results.filter(m => m.pack === undefined).map(m => m.cid);
       if (!need.length) return;
       const pr = await fetch(`/api/members/packs?email=${encodeURIComponent(me.email)}&cids=${encodeURIComponent(need.join(','))}`);
@@ -2504,12 +2512,34 @@ function msSearch(st, q, paint) {
       st.results.forEach(m => { const p = pd.packs[m.cid]; if (p) { m.pack = p.pack; m.packError = p.packError; } });
       paint();
     } catch (e) { if (seq !== msSeq) return; st.results = null; st.error = e.message; st.loading = false; paint(); }
-  }, 200);
+  };
+  msTimer = setTimeout(run, 200);
 }
 $('#pane-members').addEventListener('input', e => {
   if (e.target.id !== 'ms-q') return;
   msSearch(msState, e.target.value, () => { const box = $('#ms-res'); if (box) box.innerHTML = msResultsHtml(msState, true); });
 });
+
+/* ---- assign photo: find the member, then their card opens on the camera button ---- */
+function photoDialog() {
+  const st = { q: '', results: null, loading: false, error: '', noPacks: true };
+  $('#dlg').showModal();
+  $('#sheet').innerHTML = `
+    <h2>Assign photo</h2>
+    <p class="sub">Find the member, then take their picture. It goes on their Mariana Tek profile.</p>
+    <input type="search" id="ph-q" class="ms-q" placeholder="Name or email" autocomplete="off">
+    <div id="ph-res" class="ms-res"></div>
+    <footer style="position:static;padding:0;background:none;margin-top:14px"><button onclick="dlg.close()">Close</button></footer>`;
+  const paint = () => { const box = $('#ph-res'); if (box) box.innerHTML = msResultsHtml(st, false); };
+  $('#ph-q').oninput = e => msSearch(st, e.target.value, paint);
+  $('#ph-res').onclick = e => {
+    const row = e.target.closest('[data-mcid]'); if (!row) return;
+    const m = (st.results || []).find(x => x.cid === row.dataset.mcid);
+    clearTimeout(msTimer); msSeq++;
+    openMemberCard(m);
+  };
+  $('#ph-q').focus();
+}
 
 /* ---- member card: who they are, what they have, and their photo ---- */
 const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
@@ -2520,7 +2550,8 @@ let mc = null;   // { pre, card, error, shot }
 async function openMemberCard(pre) {
   if (!pre) return;
   mc = { pre, card: null, error: '', shot: null };
-  $('#dlg').showModal(); paintCard();
+  if (!$('#dlg').open) $('#dlg').showModal();
+  paintCard();
   try {
     const r = await fetch(`/api/members/card?email=${encodeURIComponent(me.email)}&cid=${encodeURIComponent(pre.cid)}`);
     const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
@@ -2558,7 +2589,7 @@ function paintCard() {
   const shotBar = mc.shot
     ? `<div class="mc-shot"><button id="mc-retake">Retake</button><button class="primary" id="mc-use" ${mc.shot.busy ? 'disabled' : ''}>${mc.shot.busy ? 'Saving…' : 'Use this photo'}</button></div>
        ${mc.shot.msg ? `<p class="${mc.shot.ok ? 'sub' : 'err'}" style="margin-top:6px">${esc(mc.shot.msg)}</p>` : ''}`
-    : `<label class="mc-cam">📷 ${photo ? 'Retake profile photo' : 'Take profile photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>`;
+    : `<label class="mc-cam">📷 ${photo ? 'Retake photo' : 'Assign photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>`;
   $('#sheet').innerHTML = `
     <div class="mc-top">${face}<div><h2 style="margin:0">${esc(name)}</h2><div class="when">${contact}</div></div></div>
     ${shotBar}
@@ -2738,6 +2769,7 @@ $('#pane-members').addEventListener('click', async e => {
   if (e.target.closest('#bk-open')) return bookDialog();
   const mb = e.target.closest('button[data-msbook]');
   if (mb) return bookDialog((msState.results || []).find(m => m.cid === mb.dataset.msbook));
+  if (e.target.closest('#ph-assign')) return photoDialog();
   const mr = e.target.closest('#ms-res .ms-row[data-mcid]');
   if (mr) return openMemberCard((msState.results || []).find(m => m.cid === mr.dataset.mcid));
   const lb = e.target.closest('button[data-lessons]');
