@@ -1120,6 +1120,15 @@ textarea.tx-draft:focus{outline:none;border-color:var(--blue)}
 const DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const isoDay = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const TODAY = isoDay(new Date());
+/* An app left open past midnight would keep yesterday as "today" (no Check in
+ * on the real day), so start fresh on a new day unless someone's mid-task. */
+const newDay = () => {
+  if (isoDay(new Date()) === TODAY || document.hidden || document.querySelector('dialog[open]')) return;
+  if ([...document.querySelectorAll('textarea,input[type=text],input[type=search]')].some(x => x.value.trim())) return;
+  location.reload();
+};
+document.addEventListener('visibilitychange', newDay);
+setInterval(newDay, 60000);
 const state = { date: TODAY, day: DAYS[new Date().getDay()], tier: 'BLUE', data: null };
 const $ = s => document.querySelector(s);
 
@@ -3008,6 +3017,8 @@ $('#pane-members').addEventListener('keydown', e => {
 let faceSeq = 0;
 function faceDialog(p) {
   const seq = ++faceSeq, { rid, cid, name } = p;
+  const day = members.data && members.data.date;
+  const why = rid || p.status !== 'Booked' ? '' : day > TODAY ? 'Check-in opens on the day of class.' : day < TODAY ? 'This class was on a past day, so check-in is closed.' : '';
   const facts = [p.status, p.new ? 'First visit' : '', p.classes !== '' ? `${p.classes} class${p.classes === '1' ? '' : 'es'}` : ''].filter(Boolean).join(' · ');
   mc = null;   // a member card still loading must not paint over this
   if (!$('#dlg').open) $('#dlg').showModal();
@@ -3015,6 +3026,7 @@ function faceDialog(p) {
     <div class="face-wrap"><div id="face"><div class="mc-photo face mc-ini">${esc(initials(name))}</div></div>
       <h2>${esc(name)}</h2><div class="when">${esc(facts)}</div>
       <div class="when" id="face-note">${cid ? 'Loading photo…' : ''}</div></div>
+    ${why ? `<p class="when" style="text-align:center;margin:8px 0 0">${why}</p>` : ''}
     <div class="err" id="face-err"></div>
     <footer style="position:static;padding:0;gap:8px;background:none;margin-top:14px">
       <button onclick="dlg.close()">Close</button>
