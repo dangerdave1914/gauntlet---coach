@@ -171,11 +171,11 @@ let warming = null;
 function refresh() {
   if (!warming) warming = (async () => {
     const settings = await loadSettings();
-    const [curr, prog, news, staff, sched, changes, notes, events] = await Promise.all([
+    const [curr, prog, news, staff, sched, changes, notes, events, library] = await Promise.all([
       loadCurriculum(), loadProgramming(settings), loadAnnouncements(),
-      loadStaff(), loadSchedule(), loadChanges(), loadNotes(), loadEvents(),
+      loadStaff(), loadSchedule(), loadChanges(), loadNotes(), loadEvents(), loadSeriesLibrary(),
     ]);
-    Object.assign(cache, { settings, news, staff, schedule: sched, changes, notes, events,
+    Object.assign(cache, { settings, news, staff, schedule: sched, changes, notes, events, library,
       curriculum: curr.towers, notation: curr.notation, weekTitle: curr.weekTitle,
       programming: prog, at: Date.now() });
   })().finally(() => { warming = null; });
@@ -598,6 +598,87 @@ async function writeSetting(key, value) {
   else await appendRow(PROGRAMMING, SETTINGS_TAB, [key, value]);
 }
 
+/* ---------------------------------------------- series format guides */
+
+/**
+ * Each month runs one class format (4 on the Floor, Build the Fire, Switch,
+ * EMOM, Isodynamic...). The Workout tab shows that format's floor layout and
+ * coach's guide. Built-in guides live in public/series/<key>-guide.jpg (the
+ * cleaned-up versions of the graphics on the Series Library tab); a floor
+ * photo is <key>-floor.jpg when one exists.
+ *
+ * Which format: the month tab's own name first ("February - Build the Fire"),
+ * then that month's row on the Series Library tab. A brand-new format (May's)
+ * needs no code: give it a row on the Series Library tab and the app shows
+ * that row's Big Idea / Timer / Structure / Reminders, plus any image links
+ * pasted into a "Guide Images" column (one per line). Send the graphic over
+ * to be cleaned up and it becomes a built-in guide like the others.
+ */
+const SERIES = [
+  { key: 'floor',  name: '4 on the Floor',  match: /\b(4|four)\s*on\s*the\s*floor\b/i, floor: true },
+  { key: 'fire',   name: 'Build the Fire',  match: /\bbuild\s*(the|a)\s*fire\b/i },
+  { key: 'switch', name: 'The Switch',      match: /\bswitch\b/i, floor: true },
+  { key: 'emom',   name: 'EMOM',            match: /\bemom\b/i, floor: true },
+  { key: 'iso',    name: 'Isodynamic',      match: /\biso\s*-?\s*dynamic\b/i },
+];
+
+async function loadSeriesLibrary() {
+  try {
+    const tabs = await tabNames(PROGRAMMING);
+    const tab = tabs.find(t => /series\s*library/i.test(t));
+    if (!tab) return [];
+    const rows = await grid(PROGRAMMING, tab);
+    const h = rows.findIndex(r => r.some(v => /^month$/i.test(String(v || '').trim())));
+    if (h < 0) return [];
+    const head = rows[h].map(v => String(v || '').trim().toLowerCase());
+    const col = re => head.findIndex(x => re.test(x));
+    const c = { month: col(/^month$/), series: col(/^series$/), idea: col(/big idea/), timer: col(/timer/),
+      structure: col(/structure/), best: col(/best for/), reminders: col(/reminder/), notes: col(/example|notes/),
+      images: col(/image|graphic/) };
+    const get = (r, i) => (i >= 0 ? String(r[i] || '').trim() : '');
+    const out = [];
+    for (const r of rows.slice(h + 1)) {
+      const month = get(r, c.month);
+      if (!MONTHS.some(m => m.toLowerCase() === month.toLowerCase())) continue;
+      out.push({ month, series: get(r, c.series), idea: get(r, c.idea), timer: get(r, c.timer),
+        structure: get(r, c.structure), bestFor: get(r, c.best), reminders: get(r, c.reminders),
+        notes: get(r, c.notes), images: imageLinks(get(r, c.images)) });
+    }
+    return out;
+  } catch (e) {
+    console.error('series library:', e.message);
+    return [];
+  }
+}
+
+/** Pasted links -> image addresses. Google Drive share links become their
+ *  thumbnail address, which shows as long as the file is shared by link. */
+function imageLinks(text) {
+  return String(text || '').split(/[\s,]+/).filter(u => /^https?:\/\//i.test(u)).map(u => {
+    const id = (u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]{20,})/) || [])[1];
+    return id ? `https://drive.google.com/thumbnail?id=${id}&sz=w2000` : u;
+  });
+}
+
+/** The format for a programming tab on a date. */
+function seriesFor(tabName, iso) {
+  const month = MONTHS[new Date((iso || gymToday()) + 'T12:00:00').getMonth()];
+  const row = (cache.library || []).find(r => r.month.toLowerCase() === month.toLowerCase()) || null;
+  const known = SERIES.find(s => s.match.test(tabName || '')) ||
+                (row && row.series ? SERIES.find(s => s.match.test(row.series)) : null);
+  const libRow = known ? ((cache.library || []).find(r => known.match.test(r.series)) || row) : row;
+  if (!known && !(row && row.series)) return null;
+  return {
+    key: known ? known.key : null,
+    name: known ? known.name : row.series,
+    guide: known ? `/series/${known.key}-guide.jpg` : null,
+    floor: known && known.floor ? `/series/${known.key}-floor.jpg` : null,
+    images: libRow ? libRow.images : [],
+    library: libRow ? { idea: libRow.idea, timer: libRow.timer, structure: libRow.structure,
+                        bestFor: libRow.bestFor, reminders: libRow.reminders } : null,
+  };
+}
+
 /* ------------------------------------------------- programming (workouts) */
 
 const PLACEHOLDER = /^(?:exercise\s*\d*\s*:?\s*)+$/i;
@@ -910,6 +991,7 @@ app.get('/api/day', async (req, res) => {
         confirmed: p.confirmed, confirmedBy: null,
         saturday: weekend, weekend,
         workout,
+        series: weekend ? null : seriesFor(p.tab, iso),
       },
     });
   } catch (e) {

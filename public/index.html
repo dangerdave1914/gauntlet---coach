@@ -608,6 +608,12 @@ input[type=email]{
 .tvsetup b{display:block;font:600 calc(15px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
 .tvsetup span{font-size:calc(12.5px * var(--fs));color:var(--chalk)}
 .tvsetup .go{margin-left:auto;color:var(--blue-hi,var(--blue));font-size:20px}
+.fmtsheet h3{margin:18px 0 8px;font:600 calc(13px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--chalk)}
+.fmtsheet a.img{display:block;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+.fmtsheet a.img+a.img{margin-top:10px}
+.fmtsheet img{display:block;width:100%;height:auto}
+.fmtsheet .lib p{margin:0 0 10px;font-size:calc(14.5px * var(--fs));line-height:1.45;white-space:pre-line}
+.fmtsheet .lib b{display:block;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;color:var(--blue-hi,var(--blue))}
 .tvlink{display:flex;gap:8px;margin:12px 0 4px}
 .tvlink input{flex:1;min-width:0;font:500 13px ui-monospace,Menlo,monospace;color:var(--white);background:var(--card-2,var(--card));border:0;border-radius:12px;padding:12px;box-shadow:inset 0 0 0 1px var(--line)}
 .tvlink button{flex:none;border:0;border-radius:999px;padding:0 18px;background:var(--grad,var(--blue));color:#fff;font:600 13px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
@@ -1516,7 +1522,7 @@ function renderWorkout() {
     return;
   }
   const w = p.workout;
-  const badge = monthBar(p) + (p.confirmed
+  const badge = monthBar(p) + fmtButton(p.series) + (p.confirmed
     ? `<span class="badge ok">${esc(p.weekLabel || '')} · confirmed${p.confirmedBy ? ' · ' + esc(p.confirmedBy) : ''}</span>`
     : `<span class="badge no">${esc(p.weekLabel || 'Week unknown')} · not confirmed yet</span>`);
   if (!w) {
@@ -1538,6 +1544,34 @@ function renderWorkout() {
     ${row('Coaching cues', w.cues)}${row('Equipment', w.equipment)}
     ${w.notes && w.notes.trim() ? `<div class="row"><h3>From the coaches</h3><div class="note">${esc(w.notes)}</div></div>` : ''}
   </div>`;
+}
+
+/* ---------- Class format guide ---------- */
+/* The month's format (4 on the Floor, Build the Fire, Switch, EMOM,
+ * Isodynamic...) with its floor layout and coach's guide. The server picks it
+ * from the month tab's name, then the Series Library tab. */
+function fmtButton(s) {
+  if (!s) return '';
+  return `<button id="fmt-open" class="tvsetup"><i class="ic">🧭</i><div><b>${esc(s.name)}</b>
+    <span>This month's class format: floor layout and coach's guide</span></div><i class="go">›</i></button>`;
+}
+function openFormat() {
+  const s = state.data && state.data.programming && state.data.programming.series;
+  if (!s) return;
+  const pic = (src, alt) => `<a class="img" href="${esc(src)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy"></a>`;
+  const lib = s.library || {};
+  const text = [['The idea', lib.idea], ['Timer', lib.timer], ['How it runs', lib.structure], ['Coach reminders', lib.reminders]]
+    .filter(([, v]) => v).map(([k, v]) => `<p><b>${k}</b>${esc(v)}</p>`).join('');
+  $('#sheet').innerHTML = `<div class="fmtsheet">
+    <h2>${esc(s.name)}</h2>
+    <p class="sub">How classes run this month. Tap a picture to open it full size.</p>
+    ${s.floor ? `<h3>Floor layout</h3>${pic(s.floor, s.name + ' floor layout')}` : ''}
+    ${s.guide ? `<h3>Coach's guide</h3>${pic(s.guide, s.name + " coach's guide")}` : ''}
+    ${(s.images || []).length ? `<h3>${s.guide ? 'More from the Series Library' : 'From the Series Library'}</h3>${s.images.map(u => pic(u, s.name)).join('')}` : ''}
+    ${!s.guide && text ? `<h3>From the Series Library</h3><div class="lib">${text}</div>` : ''}
+    <button onclick="dlg.close()" style="width:100%;margin-top:16px;padding:13px;border:0;border-radius:999px;background:var(--grad,var(--blue));color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em;cursor:pointer">Done</button>
+  </div>`;
+  $('#dlg').showModal();
 }
 
 /* ---------- TV screen check ---------- */
@@ -1659,6 +1693,7 @@ $('#pane-workout').addEventListener('click', e => {
   if (e.target.closest('#scr-toggle')) { tv.open = !tv.open; renderScreen(); }
   else if (e.target.closest('#scr-recheck')) loadScreen(true);
   else if (e.target.closest('#tv-setup')) openTvSetup();
+  else if (e.target.closest('#fmt-open')) openFormat();
   else if (e.target.closest('#od-open')) openOnDemand();
   else if (e.target.closest('#od-stop')) stopOnDemand();
 });
