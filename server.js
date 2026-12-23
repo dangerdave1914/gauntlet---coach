@@ -2341,16 +2341,34 @@ const MONTH_RE = /^\s*(January|February|March|April|May|June|July|August|Septemb
 const ONDEMAND_KEY = 'TV on demand';
 let onDemand;   // undefined until loaded from Settings; null = schedule
 function currentOnDemand() {
-  if (onDemand === undefined) {
-    if (!cache.settings) return null;   // just restarted: settings not read yet, ask again shortly
-    try { onDemand = JSON.parse(cache.settings[ONDEMAND_KEY] || 'null'); } catch { onDemand = null; }
-  }
-  if (onDemand && onDemand.until && Date.now() > Date.parse(onDemand.until)) onDemand = null;
+  if (!onDemand) return null;
+  if (onDemand.until && Date.now() > Date.parse(onDemand.until)) return null;
   return onDemand;
 }
-function saveOnDemand(v) {
-  onDemand = v;
-  writeSetting(ONDEMAND_KEY, v ? JSON.stringify(v) : '').catch(e => console.error('saving TV on demand failed:', e.message));
+/* DigitalOcean can run more than one copy of this app at once, and each copy
+ * has its own memory. So the Settings tab is the one source of truth: every
+ * copy re-reads the choice at most every 8 seconds, and a change is written
+ * there before the app says "done". Two copies can never show two workouts. */
+const odSync = { at: 0, ok: false, p: null };
+function syncOnDemand() {
+  if (Date.now() - odSync.at < 8000) return Promise.resolve();
+  if (odSync.p) return odSync.p;
+  odSync.p = (async () => {
+    try {
+      const rows = await Promise.race([grid(PROGRAMMING, SETTINGS_TAB),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('sheet slow')), 4000))]);
+      const row = rows.find((r, i) => i > 0 && String(r[0]).trim() === ONDEMAND_KEY);
+      const raw = row ? String(row[1] || '').trim() : '';
+      try { onDemand = raw ? JSON.parse(raw) : null; } catch { onDemand = null; }
+      odSync.ok = true;
+    } catch (e) { /* keep what we have; the TV treats "unknown" as "no change" */ }
+    finally { odSync.at = Date.now(); odSync.p = null; }
+  })();
+  return odSync.p;
+}
+async function saveOnDemand(v) {
+  await writeSetting(ONDEMAND_KEY, v ? JSON.stringify(v) : '');
+  onDemand = v; odSync.at = Date.now(); odSync.ok = true;
 }
 /** "https://www.canva.com/design/ID/KEY/view 2" -> the embed URL for page 2. */
 function canvaEmbed(cell) {
@@ -2408,11 +2426,12 @@ app.get('/api/tv/library', async (req, res) => {
 });
 
 /** What the TV should show right now. Public: the TV page reads it. */
-app.get('/api/tv/now', (req, res) => {
+app.get('/api/tv/now', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  // Just restarted and the saved choice isn't read yet: say so, rather than
-  // "schedule", so the TV keeps showing whatever it has instead of flickering.
-  if (onDemand === undefined && !cache.settings) return res.status(503).json({ mode: 'unknown' });
+  await syncOnDemand();
+  // Never read the shared choice yet: say so, rather than "schedule", so the
+  // TV keeps showing whatever it has instead of flickering.
+  if (!odSync.ok) return res.status(503).json({ mode: 'unknown' });
   const o = currentOnDemand();
   res.json(o ? { mode: 'ondemand', embed: o.embed, label: o.label, by: o.by, until: o.until || null, at: o.at }
              : { mode: 'schedule', lobby: `${TV_URL}/lobby.html` });
@@ -2425,15 +2444,24 @@ app.post('/api/tv/now', async (req, res) => {
   if (!/^https:\/\/www\.canva\.com\/design\/[^\s]+\?embed(#\d+)?$/.test(embed)) return res.status(400).json({ error: 'That isn\'t a Canva workout link.' });
   const minutes = Number(req.body.minutes) || 0;
   const me = (cache.staff || []).find(s => s.email === String(req.query.email).toLowerCase().trim());
-  saveOnDemand({ embed, label: String(req.body.label || 'Workout').slice(0, 120), by: me ? me.name : '',
-    at: new Date().toISOString(), until: minutes > 0 ? new Date(Date.now() + minutes * 60000).toISOString() : null });
+  try {
+    await saveOnDemand({ embed, label: String(req.body.label || 'Workout').slice(0, 120), by: me ? me.name : '',
+      at: new Date().toISOString(), until: minutes > 0 ? new Date(Date.now() + minutes * 60000).toISOString() : null });
+  } catch (e) {
+    console.error('saving TV on demand failed:', e.message);
+    return res.status(502).json({ error: 'Couldn\'t save it to the sheet, so the TV won\'t switch. Try again.' });
+  }
   res.json({ ok: true, now: currentOnDemand() });
 });
 
 app.delete('/api/tv/now', async (req, res) => {
   try { await warm(); } catch {}
   if (!isStaff(String(req.query.email || '').toLowerCase().trim())) return res.status(403).json({ error: 'Only registered coaches can change the TV.' });
-  saveOnDemand(null);
+  try { await saveOnDemand(null); }
+  catch (e) {
+    console.error('clearing TV on demand failed:', e.message);
+    return res.status(502).json({ error: 'Couldn\'t save it to the sheet. Try Back to schedule again.' });
+  }
   res.json({ ok: true });
 });
 

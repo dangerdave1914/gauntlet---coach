@@ -1715,7 +1715,11 @@ async function renderOD() {
     : `<button class="od-btn" id="od-open"><div><b>On demand</b><span>Put any workout on the TV right now</span></div><i class="go">›</i></button>`;
 }
 async function stopOnDemand() {
-  try { await fetch(`/api/tv/now?email=${encodeURIComponent(identity())}`, { method: 'DELETE' }); } catch {}
+  const b = $('#od-stop'); if (b) { b.disabled = true; b.textContent = 'Switching back…'; }
+  try {
+    const r = await fetch(`/api/tv/now?email=${encodeURIComponent(identity())}`, { method: 'DELETE' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Server error');
+  } catch (e) { alert('The TV didn\'t switch back: ' + e.message); }
   renderOD();
 }
 function odItem(it) {
