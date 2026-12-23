@@ -1804,7 +1804,50 @@ async function availabilityCheck(pid, coaches) {
  */
 const IDX_REFRESH_MS = Number(process.env.MEMBER_INDEX_HOURS || 6) * 3600 * 1000;
 const IDX_MAX_PAGES = Number(process.env.MEMBER_INDEX_MAX_PAGES || 400);
-const idx = { list: [], at: 0, loading: null, loaded: 0, total: null, error: null };
+const idx = { list: [], at: 0, loading: null, loaded: 0, total: null, error: null,
+              base: null, added: 0, fresh: null, freshAt: 0, reloadAt: 0 };
+const FRESH_MS = 15 * 1000;              // look for new sign-ups at most this often
+const RELOAD_GAP_MS = 5 * 60 * 1000;     // and re-read the whole list at most this often
+const idxRow = u => {
+  const a = u.attributes || {};
+  const first = String(a.first_name || '').trim(), last = String(a.last_name || '').trim();
+  return { uid: String(u.id), first, last, email: String(a.email || '').trim(),
+           key: `${first} ${last}`.toLowerCase(), em: String(a.email || '').toLowerCase() };
+};
+
+/**
+ * Picks up accounts made since the list was last read, so someone who just
+ * signed up can be found right away instead of at the next 6-hour refresh.
+ * Mariana Tek ignores the /users filters tried so far, and the list's order
+ * isn't documented, so this reads both ends of it (asking for newest first)
+ * and adds anyone unknown. If the member count grew by more than that found,
+ * the new people are somewhere in the middle: re-read the whole list.
+ */
+function freshen() {
+  if (idx.fresh) return idx.fresh;
+  if (!idx.at || idx.loading || Date.now() - idx.freshAt < FRESH_MS) return null;
+  idx.freshAt = Date.now();
+  idx.fresh = (async () => {
+    try {
+      let head;
+      try { head = await get('/users', { page_size: 100, page: 1, ordering: '-id' }); }
+      catch { head = await get('/users', { page_size: 100, page: 1 }); }
+      const pg = (head.meta && head.meta.pagination) || {};
+      const tail = pg.pages > 1 ? await get('/users', { page_size: 100, page: pg.pages }) : {};
+      const known = new Set(idx.list.map(m => m.uid));
+      for (const u of [...(head.data || []), ...(tail.data || [])]) {
+        if (known.has(String(u.id))) continue;
+        known.add(String(u.id)); idx.list.push(idxRow(u)); idx.added++;
+      }
+      if (pg.count && idx.base != null && pg.count > idx.base + idx.added && Date.now() - idx.reloadAt > RELOAD_GAP_MS) {
+        idx.reloadAt = Date.now();
+        loadIndex().catch(() => {});
+      }
+    } catch (e) { console.error('member index, new sign-ups:', e.message); }
+    finally { idx.fresh = null; }
+  })();
+  return idx.fresh;
+}
 
 function loadIndex() {
   if (idx.loading) return idx.loading;
@@ -1815,19 +1858,14 @@ function loadIndex() {
     try {
       for (; page <= IDX_MAX_PAGES; page++) {
         const body = await get('/users', { page_size: 100, page });
-        for (const u of body.data || []) {
-          const a = u.attributes || {};
-          const first = String(a.first_name || '').trim(), last = String(a.last_name || '').trim();
-          out.push({ uid: String(u.id), first, last, email: String(a.email || '').trim(),
-                     key: `${first} ${last}`.toLowerCase(), em: String(a.email || '').toLowerCase() });
-        }
+        for (const u of body.data || []) out.push(idxRow(u));
         idx.loaded = out.length;
         const pg = body.meta && body.meta.pagination;
         if (pg && pg.pages) { pages = pg.pages; idx.total = pg.count || null; }
         if (!(body.data || []).length || (pages && page >= pages)) break;
         // Not the first build: swap in as soon as the new list is complete.
       }
-      idx.list = out; idx.at = Date.now();
+      idx.list = out; idx.at = Date.now(); idx.base = idx.total; idx.added = 0;
       console.log(`member index: ${out.length} members in ${page} page(s)`);
     } catch (e) { idx.error = e.message; console.error('member index:', e.message); if (!idx.list.length) idx.list = out; }
     finally { idx.loading = null; }
@@ -1843,7 +1881,10 @@ if (KEY) {
  *  appear in the email; first-name starts rank first. */
 function searchMembers(q, limit = 15) {
   const terms = String(q || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const status = { ready: !!idx.at, loading: !!idx.loading, loaded: idx.loaded, total: idx.total, error: idx.error };
+  freshen();
+  // checking: still looking for new sign-ups, so the phone should ask again.
+  const status = { ready: !!idx.at, loading: !!idx.loading, checking: !!(idx.fresh || idx.loading),
+                   loaded: idx.loaded, total: idx.total, error: idx.error };
   if (!terms.length) return { results: [], status };
   if (!idx.at && !idx.loading) loadIndex().catch(() => {});
   const scored = [];

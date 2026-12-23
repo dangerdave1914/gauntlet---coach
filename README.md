@@ -108,6 +108,14 @@ Only emails on the Staff tab get rosters, and only first name + last initial
 leave the server. That's still typed-email identity, so put Cloudflare Access in
 front before relying on it.
 
+### Assign photo
+
+Members → **Assign photo** finds a member by name or email and opens their card
+on the camera button; the picture goes on their Mariana Tek profile. The member
+list is re-read every 6 hours, and any search also checks Mariana Tek for
+accounts made since (at most every 15 seconds), so a new sign-up can be found
+right away.
+
 ### Milestones
 
 The top of the Members pane lists everyone booked in the next 14 days who is
