@@ -41,6 +41,33 @@ const MAX_PAGES = 10;      // a single day at one gym never needs more; stops a 
 
 const enabled = () => !!KEY;
 
+/* Mariana Tek allows a burst of 200 requests, refilled by 180 a minute, and
+ * disconnects apps that keep going over. Every call in this file goes through
+ * this queue: up to 40 at once, then 2.5 a second, which stays under both.
+ * After a 429 everything waits. (Per running copy of the app.) */
+const BURST = 40, PER_SEC = 2.5;
+let left = BURST, filledAt = Date.now(), pausedTo = 0, line = Promise.resolve();
+function turn() {
+  const mine = line.then(async () => {
+    for (;;) {
+      const now = Date.now();
+      left = Math.min(BURST, left + (now - filledAt) / 1000 * PER_SEC); filledAt = now;
+      const wait = Math.max(pausedTo - now, left >= 1 ? 0 : (1 - left) / PER_SEC * 1000);
+      if (wait <= 0) { left -= 1; return; }
+      await new Promise(r => setTimeout(r, Math.ceil(wait)));
+    }
+  });
+  line = mine;
+  return mine;
+}
+async function fetch(url, opts) {
+  await turn();
+  // Start the timeout now, so time spent waiting in line doesn't count.
+  const res = await globalThis.fetch(url, { ...opts, signal: AbortSignal.timeout(30000) });
+  if (res.status === 429) pausedTo = Date.now() + Math.min(60, Number(res.headers.get('retry-after')) || 30) * 1000;
+  return res;
+}
+
 async function get(path, params = {}) {
   const url = new URL(BASE + path);
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, v);
