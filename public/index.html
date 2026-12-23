@@ -1604,10 +1604,9 @@ function screenBox() {
 /* ------------------------------------------------ TV setup guide ------ */
 /* The lobby page picks the right workout by itself, so this one address is
  * all a coach ever needs to cast. Change it here if the Worker moves. */
-// The coach app's own TV page: it plays the Worker's lobby page and lets On
-// demand switch the screen from a phone, no recasting. (The Worker's
-// lobby.html still works if cast directly, just without On demand.)
-const TV_CAST_URL = location.origin + '/tv.html';
+// The Cloudflare lobby page. It follows On demand from this app by itself
+// (it asks /api/tv/now every 10 seconds), so this one link is all a TV needs.
+const TV_CAST_URL = 'https://gauntlet-bingo.dangerdave1914.workers.dev/lobby.html';
 const URLCAST_STORE = 'https://apps.apple.com/app/id1621660327';
 
 function openTvSetup() {
