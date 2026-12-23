@@ -1877,6 +1877,19 @@ if (KEY) {
   setInterval(() => loadIndex().catch(() => {}), IDX_REFRESH_MS);
 }
 
+/** Member id behind a phone's code. DigitalOcean can run several copies of the
+ *  app and restarts them on deploy, so this copy may not have handed the code
+ *  out. Codes are the same everywhere, so rebuild them from the member list. */
+async function uidOf(cid) {
+  const t = String(cid || '');
+  if (!tokens.has(t)) {
+    if (!idx.at) await loadIndex();
+    for (const m of idx.list) tokenFor(m.uid);
+    if (!tokens.has(t)) { await freshen(); for (const m of idx.list) tokenFor(m.uid); }
+  }
+  return tokens.get(t);
+}
+
 /** Names only, instant. Every typed word must start a word of the name or
  *  appear in the email; first-name starts rank first. */
 function searchMembers(q, limit = 15) {
@@ -2025,7 +2038,7 @@ async function userRecord(uid) {
  * this account answers; a miss there just leaves the list empty.
  */
 async function memberCard(cid) {
-  const uid = tokens.get(String(cid));
+  const uid = await uidOf(cid);
   if (!uid) throw new Error('That member link expired. Search for them again.');
   const u = await userRecord(uid);
   const a = (u && u.attributes) || {};
@@ -2082,16 +2095,14 @@ async function memberCard(cid) {
 }
 
 /* Mariana Tek's profile_image wants the id (a UUID) of an image it already
- * has: PATCHing a file or data URL answered "is not a valid UUID" (Dec 2026).
- * So it's two steps, upload then attach. The staff-side upload address isn't
- * documented, so likely ones are asked with an EMPTY body, which can't store
- * a picture: 404 = not there, 400/422 = there, and it names the file field it
- * wants. The photo itself only goes to one that answers like that. */
-const IMAGE_PATHS = ['/images', '/profile_images', '/user_profile_images', '/user_images', '/customer_images',
-  '/profile_photos', '/user_photos', '/photos', '/image_uploads', '/uploaded_images'];
+ * has, so saving is two steps: upload, then attach. The upload address isn't
+ * documented; a member record with a photo links to type "private_images",
+ * and that address answers (Dec 2026). An empty request there is a 500, so
+ * the photo is sent straight away, under the likeliest field names. */
+const IMAGE_PATH = '/private_images';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FILE_FIELD = /image|file|photo|picture|upload/i;
-let imageUp = null;          // { path, field } once an upload has worked
+let imageUp = null;          // how the last upload that worked was sent
 
 /** The profile image a member record points at: { id, type } or null. */
 function photoRef(rec) {
@@ -2113,7 +2124,7 @@ async function photoUrlFor(rec) {
   if (own) return own;
   const ref = photoRef(rec);
   if (!ref) return null;
-  const paths = [...new Set([ref.type && `/${ref.type}`, imageUp && imageUp.path].filter(Boolean))];
+  const paths = [...new Set([ref.type && `/${ref.type}`, IMAGE_PATH].filter(Boolean))];
   for (const p of paths) {
     try { const j = await get(`${p}/${encodeURIComponent(ref.id)}`); const u = imageUrl(j && j.data && j.data.attributes); if (u) return u; } catch {}
   }
@@ -2126,7 +2137,7 @@ async function photoUrlFor(rec) {
  * checked by Mariana Tek (a bad id gets a 422), so a 2xx there means it took.
  */
 async function setMemberPhoto(cid, dataUrl) {
-  const uid = tokens.get(String(cid));
+  const uid = await uidOf(cid);
   if (!uid) throw new Error('That member link expired. Search for them again.');
   const m = String(dataUrl || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!m) throw new Error('That photo didn\'t come through as an image.');
@@ -2151,50 +2162,61 @@ async function setMemberPhoto(cid, dataUrl) {
     if (Array.isArray(e)) return e.map(x => String((x.source && x.source.pointer) || '').split('/').pop()).filter(Boolean);
     return e && typeof e === 'object' ? Object.keys(e) : [];
   };
-  const tries = [], missing = [];
-  const upload = async (path, field) => {
-    const r = await send('POST', path, file(field), null);
+  const before = await userRecord(uid);
+  const ref = photoRef(before);
+  const path = ref && ref.type ? `/${ref.type}` : IMAGE_PATH;
+  const tries = [];
+  const upload = async how => {
+    const r = how.json
+      ? await send('POST', path, JSON.stringify({ data: { type: path.slice(1), attributes: { [how.field]: dataUrl } } }), JSONAPI)
+      : await send('POST', path, file(how.field), null);
     const d = (r.json && (r.json.data || r.json)) || {};
     const id = [d.id, d.attributes && d.attributes.uuid, d.uuid].find(x => UUID.test(String(x || '')));
-    if (r.ok && id) return { path, field, id: String(id), url: imageUrl(d.attributes || d) };
-    tries.push(`${path} (${field}): ${r.status} ${r.text}`);
-    return null;
+    if (r.ok && id) return { how, id: String(id), url: imageUrl(d.attributes || d) };
+    tries.push(`${how.json ? 'json' : 'file'} ${how.field}: ${r.status} ${r.text}`);
+    return { denied: r.status === 401 || r.status === 403 || r.status === 405, wants: named(r.json).filter(k => FILE_FIELD.test(k)) };
   };
 
-  const before = await userRecord(uid);
-  let up = imageUp ? await upload(imageUp.path, imageUp.field).catch(e => { tries.push(e.message); return null; }) : null;
-  if (!up) {
-    const ref = photoRef(before);
-    const paths = [...new Set([ref && ref.type && `/${ref.type}`, ...IMAGE_PATHS].filter(Boolean))];
-    for (const path of paths) {
-      try {
-        const q = await send('POST', path, JSON.stringify({ data: { type: path.slice(1), attributes: {} } }), JSONAPI);
-        if (q.status === 404) { missing.push(path); continue; }
-        const field = [400, 422].includes(q.status) && named(q.json).find(k => FILE_FIELD.test(k));
-        if (!field) { tries.push(`${path}: ${q.status} ${q.text}`); continue; }
-        up = await upload(path, field);
-        if (up) break;
-      } catch (e) { tries.push(`${path}: ${e.message}`); }
-    }
+  // What an image record looks like, from the photo this member already has.
+  let has = [];
+  if (ref) {
+    try { const j = await get(`${path}/${encodeURIComponent(ref.id)}`); has = Object.keys((j && j.data && j.data.attributes) || {}); }
+    catch (e) { tries.push(`read: ${e.message}`); }
+  }
+  const queue = [], queued = new Set();
+  const add = (field, json, front) => {
+    const k = `${json}:${field}`;
+    if (queued.has(k)) return;
+    queued.add(k); queue[front ? 'unshift' : 'push']({ field, json });
+  };
+  if (imageUp) add(imageUp.field, imageUp.json);
+  const names = [...new Set([...has.filter(k => FILE_FIELD.test(k) && !/_(at|id|type|name|size|width|height)$/i.test(k)),
+    'image', 'file', 'image_file', 'profile_image_file'])];
+  for (const n of names) add(n, false);
+  for (const n of names.slice(0, 2)) add(n, true);
+  let up = null;
+  while (queue.length && !up) {
+    let r;
+    try { r = await upload(queue.shift()); } catch (e) { tries.push(e.message); continue; }
+    if (r.id) up = r;
+    else if (r.denied) break;
+    else for (const w of r.wants) add(w, false, true);   // it named the field it wants
   }
   if (!up) {
-    const rels = Object.keys((before && before.relationships) || {}).join(', ') || 'none';
-    const err = new Error('Couldn\'t find where Mariana Tek takes photo uploads. '
-      + (tries.length ? 'Answered: ' + tries.join(' | ') + '. ' : '')
-      + (missing.length ? 'Not there: ' + missing.join(' ') + '. ' : '') + 'Links on the member record: ' + rels);
+    const err = new Error(`Mariana Tek didn't take the upload at ${path}. ${tries.join(' | ')}. Image record fields: ${has.join(', ') || 'none seen'}`);
     console.error('member photo:', err.message);
     err.code = 'NO_UPLOAD'; throw err;
   }
-  imageUp = { path: up.path, field: up.field };
+  imageUp = up.how;
 
   const r = await send('PATCH', `/users/${encodeURIComponent(uid)}`,
     JSON.stringify({ data: { type: 'users', id: String(uid), attributes: { profile_image: up.id } } }), JSONAPI);
   if (!r.ok) {
-    const err = new Error(`Mariana Tek stored the photo (${up.path}) but wouldn't put it on the member: ${r.status} ${r.text}`);
+    const err = new Error(`Mariana Tek stored the photo but wouldn't put it on the member: ${r.status} ${r.text}`);
     err.code = 'NOT_ATTACHED'; throw err;
   }
-  console.log(`member photo ${uid}: ${up.path} ${up.field} ok`);
-  return { ok: true, photo: up.url || (await photoUrlFor(await userRecord(uid))) || null, via: `${up.path} ${up.field}` };
+  console.log(`member photo ${uid}: ${path} ${up.how.field} ok`);
+  return { ok: true, photo: up.url || (await photoUrlFor(await userRecord(uid))) || null, via: `${path} ${up.how.field}` };
 }
 
 module.exports = { memberCard, setMemberPhoto, pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
