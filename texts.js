@@ -82,6 +82,11 @@ module.exports = function mountTexts(app, deps) {
   const TEXTERS = emails(process.env.TEXTERS).length ? emails(process.env.TEXTERS) : deps.ANNOUNCERS;
   const canText = email => TEXTERS.includes(String(email || '').toLowerCase().trim());
 
+  // Outreach (Members -> Outreach) is plugged in here because this module
+  // already gets the app: Google sign-in, then the retention lists and drafts.
+  require('./auth').mount(app);
+  require('./retention').mount(app, {});
+
   /* ------------------------------------------------------------ storage */
 
   async function ensureTab() {
