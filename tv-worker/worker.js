@@ -1305,7 +1305,7 @@ async function onDemand(env) {
     if (!r.ok) throw new Error("coach app HTTP " + r.status);
     const d = await r.json();
     let val = null;
-    if (d && d.mode === "ondemand" && /^https:\/\/www\.canva\.com\/design\//.test(d.embed || "")) {
+    if (d && d.mode === "ondemand" && /^https:\/\/[^\s]+$/.test(d.embed || "")) {
       val = { embed: d.embed, label: String(d.label || "").slice(0, 120), until: d.until || null, by: d.by || "" };
     } else if (!d || d.mode !== "schedule") throw new Error("coach app answer unclear: " + (d && d.mode));
     if ((val && val.embed) !== (OD_CACHE.val && OD_CACHE.val.embed)) {

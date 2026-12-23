@@ -622,6 +622,63 @@ const SERIES = [
   { key: 'iso',    name: 'Isodynamic',      match: /\biso\s*-?\s*dynamic\b/i },
 ];
 
+/* Series colors: the heading cells on the Series Library tab (the row with
+ * "4 ON THE FLOOR", "BUILD THE FIRE", "THE SWITCH LAYOUT", "EMOM LAYOUT")
+ * set each series' color in the On Demand library. Add a heading for
+ * Isodynamic or May's new series and its color is picked up automatically.
+ * Reading cell colors needs the bridge's "colors" action (Code.gs build-7);
+ * until that's deployed, these are the colors those headings have today. */
+const SERIES_COLORS = {
+  floor:  { bg: '#0000ff', fg: '#ffffff' },
+  fire:   { bg: '#d9d9d9', fg: '#111111' },
+  switch: { bg: '#000000', fg: '#ffffff' },
+  emom:   { bg: '#6d9eeb', fg: '#ffffff' },
+};
+let paletteMemo = { at: 0, list: null };
+async function seriesPalette() {
+  if (paletteMemo.list && Date.now() - paletteMemo.at < 10 * 60 * 1000) return paletteMemo.list;
+  const list = Object.entries(SERIES_COLORS).map(([key, c]) => ({ key, name: (SERIES.find(x => x.key === key) || {}).name, ...c }));
+  try {
+    const tab = (await tabNames(PROGRAMMING)).find(t => /series\s*library/i.test(t));
+    const d = tab ? await rpc({ action: 'colors', sheet: PROGRAMMING, tab }) : null;
+    const v = (d && d.values) || [], bg = (d && d.backgrounds) || [], fg = (d && d.fontColors) || [];
+    // The heading row: the one that names two or more known series.
+    const r = v.findIndex(row => row.filter(x => SERIES.some(s => s.match.test(String(x || '')))).length >= 2);
+    if (r >= 0) v[r].forEach((txt, c) => {
+      const text = String(txt || '').trim(); if (!text) return;
+      const color = { bg: String(bg[r][c] || '').toLowerCase(), fg: String(fg[r][c] || '').toLowerCase() };
+      if (!/^#[0-9a-f]{6}$/.test(color.bg) || color.bg === '#ffffff') return;
+      const known = SERIES.find(s => s.match.test(text));
+      const name = known ? known.name : text.replace(/\s+layout\s*$/i, '').trim();
+      const key = known ? known.key : 'x-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const at = list.findIndex(x => x.key === key);
+      const entry = { key, name, bg: color.bg, fg: /^#[0-9a-f]{6}$/.test(color.fg) ? color.fg : '#ffffff', heading: text };
+      if (at >= 0) list[at] = entry; else list.push(entry);
+    });
+  } catch (e) { /* old bridge or sheet hiccup: today's colors above */ }
+  paletteMemo = { at: Date.now(), list };
+  return list;
+}
+/** Which series a month tab or Series Library name belongs to. */
+function seriesKeyOf(text, palette) {
+  const known = SERIES.find(s => s.match.test(text || ''));
+  if (known) return known.key;
+  const t = String(text || '').toLowerCase();
+  const custom = (palette || []).find(p => p.key.startsWith('x-') && p.name && t.includes(p.name.toLowerCase()));
+  return custom ? custom.key : null;
+}
+/** The day's focus line -> one of the five weekly categories. */
+function categoryOf(focus, day) {
+  const f = String(focus || '').toLowerCase();
+  if (/chest|tricep/.test(f)) return 'Chest + Triceps';
+  if (/squat|push/.test(f)) return 'Squat + Push';
+  if (/pull|bicep/.test(f)) return 'Pull + Biceps';
+  if (/condition|core|hiit|cardio/.test(f)) return 'Conditioning + Core';
+  if (/lower|leg|glute/.test(f)) return 'Lower Body';
+  return ({ Monday: 'Squat + Push', Tuesday: 'Pull + Biceps', Wednesday: 'Conditioning + Core',
+            Thursday: 'Lower Body', Friday: 'Chest + Triceps' })[day] || '';
+}
+
 async function loadSeriesLibrary() {
   try {
     const tabs = await tabNames(PROGRAMMING);
@@ -2379,6 +2436,45 @@ function canvaEmbed(cell) {
   return { url: m[1], page, embed: base + '?embed' + (page ? '#' + page : '') };
 }
 
+/** Any link a coach pastes -> something a TV can show full screen.
+ *  YouTube, Google Slides/Drive and Canva get their player links; any other
+ *  https page is shown as it is (some sites refuse to be shown inside another
+ *  page; checkFramable says so before it goes up). */
+function anyEmbed(raw) {
+  const u = String(raw || '').trim();
+  const c = canvaEmbed(u); if (c) return { embed: c.embed, kind: 'Canva' };
+  if (!/^https:\/\/[^\s]+$/i.test(u)) return null;
+  let m;
+  if ((m = u.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|live\/|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i)))
+    return { embed: `https://www.youtube.com/embed/${m[1]}?autoplay=1&mute=1&loop=1&playlist=${m[1]}&controls=0&rel=0`, kind: 'YouTube' };
+  if ((m = u.match(/docs\.google\.com\/presentation\/d\/([\w-]+)/)))
+    return { embed: `https://docs.google.com/presentation/d/${m[1]}/embed?start=true&loop=true&delayms=10000&rm=minimal`, kind: 'Google Slides' };
+  if ((m = u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]+)/)))
+    return { embed: `https://drive.google.com/file/d/${m[1]}/preview`, kind: 'Google Drive' };
+  return { embed: u, kind: 'Web page' };
+}
+/** Does the site allow being shown inside the TV page? Best guess from its
+ *  headers; "unknown" when it can't be reached from here. */
+async function checkFramable(url) {
+  try {
+    const r = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(5000), headers: { 'User-Agent': 'Mozilla/5.0 GauntletCoach' } });
+    const xfo = String(r.headers.get('x-frame-options') || '').toLowerCase();
+    const csp = String(r.headers.get('content-security-policy') || '').toLowerCase();
+    const fa = (csp.match(/frame-ancestors([^;]*)/) || [])[1];
+    if (/deny|sameorigin/.test(xfo)) return 'blocked';
+    if (fa !== undefined && !/\*|https:/.test(fa) && !/workers\.dev/.test(fa)) return 'blocked';
+    if (!r.ok) return 'unknown';
+    return 'ok';
+  } catch { return 'unknown'; }
+}
+
+app.get('/api/tv/link', async (req, res) => {
+  const e = anyEmbed(req.query.url);
+  if (!e) return res.status(400).json({ error: 'Paste a full link that starts with https://' });
+  const known = e.kind !== 'Web page';
+  res.json({ ...e, framable: known ? 'ok' : await checkFramable(e.embed) });
+});
+
 let libCache = { at: 0, body: null };
 async function tvLibrary(fresh) {
   if (!fresh && libCache.body && Date.now() - libCache.at < 10 * 60 * 1000) return libCache.body;
@@ -2416,7 +2512,14 @@ async function tvLibrary(fresh) {
   });
   // Newest month first; inside a month, in calendar order (Week 1 Monday first).
   items.sort((x, y) => Math.floor(y.order / 1000) - Math.floor(x.order / 1000) || x.order - y.order);
-  libCache = { at: Date.now(), body: { items, tabs } };
+  const palette = await seriesPalette();
+  for (const it of items) {
+    it.seriesKey = seriesKeyOf(it.tab, palette) || seriesKeyOf(it.series, palette);
+    const p = palette.find(x => x.key === it.seriesKey);
+    if (p) it.seriesName = p.name;
+    it.category = categoryOf(it.focus, it.day);
+  }
+  libCache = { at: Date.now(), body: { items, tabs, palette } };
   return libCache.body;
 }
 
@@ -2440,8 +2543,9 @@ app.get('/api/tv/now', async (req, res) => {
 app.post('/api/tv/now', async (req, res) => {
   try { await warm(); } catch {}
   if (!isStaff(String(req.query.email || '').toLowerCase().trim())) return res.status(403).json({ error: 'Only registered coaches can change the TV.' });
-  const embed = String(req.body.embed || '');
-  if (!/^https:\/\/www\.canva\.com\/design\/[^\s]+\?embed(#\d+)?$/.test(embed)) return res.status(400).json({ error: 'That isn\'t a Canva workout link.' });
+  const picked = anyEmbed(req.body.embed);
+  if (!picked) return res.status(400).json({ error: 'That isn\'t a link the TV can show. Paste one that starts with https://' });
+  const embed = picked.embed;
   const minutes = Number(req.body.minutes) || 0;
   const me = (cache.staff || []).find(s => s.email === String(req.query.email).toLowerCase().trim());
   try {
