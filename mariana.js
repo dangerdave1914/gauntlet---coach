@@ -16,7 +16,23 @@
  * Nothing here writes to Mariana Tek. The key should be issued read-only.
  */
 
-const KEY = process.env.MT_API_KEY;
+/* Tidy a pasted key: quotes, "Bearer", a "MT_API_KEY=" label, stray spaces,
+ * line breaks and invisible characters are never part of it. */
+const RAW_KEY = process.env.MT_API_KEY || '';
+const KEY = RAW_KEY.replace(/[\s\u200B-\u200D\u2060\uFEFF]+/g, ' ').trim()
+  .replace(/^MT_API_KEY\s*[=:]\s*/i, '').replace(/^["'\u201C\u2018`]+|["'\u201D\u2019`]+$/g, '')
+  .replace(/^(authorization\s*:\s*)?bearer[\s:]+/i, '').replace(/ /g, '');
+const STARTED = new Date();
+/** What the app is holding, for a rejected key. Never any of the key itself. */
+function keyShape() {
+  const what = /^EV\[/.test(KEY) ? 'it is DigitalOcean\'s encrypted copy, not the real key'
+    : /^https?:/i.test(KEY) ? 'it is a web address, not a key'
+    : /^sk-ant-/.test(KEY) ? 'it is an Anthropic key'
+    : /[^\x21-\x7E]/.test(KEY) ? 'it has characters a key can\'t have'
+    : /[*\u2022]{3}/.test(KEY) ? 'it is the hidden dots, not the key' : '';
+  const at = STARTED.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return `The app's key is ${KEY.length} characters${what ? ' and ' + what : ''}. Loaded ${at}.`;
+}
 const SUB = (process.env.MT_SUBDOMAIN || 'gauntletfitness').trim();
 const LOCATION = String(process.env.MT_LOCATION || '48717').trim();
 const BASE = `https://${SUB}.marianatek.com/api`;
@@ -35,7 +51,7 @@ async function get(path, params = {}) {
   const text = await res.text();
   if (!res.ok) {
     // 401/403 almost always means the key or its service-user permissions.
-    const hint = res.status === 401 ? ' (key rejected: check MT_API_KEY)'
+    const hint = res.status === 401 ? ` (key rejected: check MT_API_KEY). ${keyShape()}`
       : res.status === 403 ? ' (key works but lacks permission for this endpoint)'
       : res.status === 429 ? ' (rate limited)' : '';
     throw new Error(`Mariana Tek ${res.status} on ${path}${hint}`);
