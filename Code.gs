@@ -67,6 +67,7 @@ function doPost(e) {
     switch (body.action) {
       case 'tabs':   return json({ tabs: tabs(id) });
       case 'grid':   return json({ values: grid(id, body.tab) });
+      case 'colors': return json(colors(id, body.tab));
       case 'update': return json({ ok: update(id, body.tab, body.range, body.values) });
       case 'append': return json({ ok: append(id, body.tab, body.row, body.notify) });
       case 'delete': return json({ ok: deleteRow(id, body.tab, body.rowIndex) });
@@ -82,7 +83,7 @@ function doPost(e) {
  * Health check you can hit in a browser. Reports which build is live, so a
  * stale deployment is visible in one glance instead of being guessed at.
  */
-const BUILD = 'build-6';
+const BUILD = 'build-7';
 
 function doGet() {
   // Names the curriculum sheet it's actually reading, so a stale deployment
@@ -92,7 +93,7 @@ function doGet() {
   catch (err) { curriculum = 'UNREADABLE (' + SHEETS.curriculum + ')'; }
   return ContentService.createTextOutput(
     'gauntlet bridge ok — ' + BUILD + ' — curriculum: ' + curriculum +
-    ' — actions: tabs, grid, update, append, delete, copyTab');
+    ' — actions: tabs, grid, colors, update, append, delete, copyTab');
 }
 
 /**
@@ -130,6 +131,17 @@ function grid(id, tabName) {
   if (!sheet) throw new Error('no tab named ' + tabName);
   const range = sheet.getDataRange();
   return range.getNumRows() ? range.getDisplayValues() : [];
+}
+
+/** Values plus cell colors (the Series Library headings color the On Demand
+ *  library in the app). Only the first 40 rows: headings live near the top. */
+function colors(id, tabName) {
+  const sheet = SpreadsheetApp.openById(id).getSheetByName(tabName);
+  if (!sheet) throw new Error('no tab named ' + tabName);
+  const rows = Math.min(40, sheet.getLastRow()), cols = sheet.getLastColumn();
+  if (!rows || !cols) return { values: [], backgrounds: [], fontColors: [] };
+  const r = sheet.getRange(1, 1, rows, cols);
+  return { values: r.getDisplayValues(), backgrounds: r.getBackgrounds(), fontColors: r.getFontColors() };
 }
 
 /** Used by the week confirmation write-back. */
