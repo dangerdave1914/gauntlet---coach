@@ -18,7 +18,12 @@
 
 /* Tidy a pasted key: quotes, "Bearer", a "MT_API_KEY=" label, stray spaces,
  * line breaks and invisible characters are never part of it. */
-const RAW_KEY = process.env.MT_API_KEY || '';
+const KEY_NAMES = ['MTAPIKEY', 'MARIANATEKAPIKEY', 'MARIANAAPIKEY'];
+/* A phone can change the name too (Mt_api_key, a trailing space), so accept
+ * near-misses of it when the exact name is missing or blank. */
+const nearNames = Object.keys(process.env).filter(n => n !== 'MT_API_KEY' && KEY_NAMES.includes(n.toUpperCase().replace(/[^A-Z]/g, '')));
+const keyName = ['MT_API_KEY', ...nearNames].find(n => (process.env[n] || '').trim());
+const RAW_KEY = keyName ? process.env[keyName] : '';
 const KEY = RAW_KEY.replace(/[\s\u200B-\u200D\u2060\uFEFF]+/g, ' ').trim()
   .replace(/^MT_API_KEY\s*[=:]\s*/i, '').replace(/^["'\u201C\u2018`]+|["'\u201D\u2019`]+$/g, '')
   .replace(/^(authorization\s*:\s*)?bearer[\s:]+/i, '').replace(/ /g, '');
@@ -33,6 +38,15 @@ function keyShape() {
   const at = STARTED.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   return `The app's key is ${KEY.length} characters${what ? ' and ' + what : ''}. Loaded ${at}.`;
 }
+/** Why there's no key. Names only, never values. */
+function whyNoKey() {
+  if (process.env.MT_API_KEY !== undefined) return 'MT_API_KEY is there, but its value is blank. Paste the key in again and save.';
+  const mt = Object.keys(process.env).filter(n => /^MT_|MARIANA/i.test(n)).map(n => `"${n}"`);
+  return `DigitalOcean isn't giving this app an MT_API_KEY at all. `
+    + (mt.length ? `Mariana Tek settings it does see: ${mt.join(', ')}.` : 'It sees no Mariana Tek settings.')
+    + ' Check that it was saved, in the same list as the app\'s other keys, with scope Run and build time.';
+}
+if (!KEY) console.error('Mariana Tek key:', whyNoKey());
 const SUB = (process.env.MT_SUBDOMAIN || 'gauntletfitness').trim();
 const LOCATION = String(process.env.MT_LOCATION || '48717').trim();
 const BASE = `https://${SUB}.marianatek.com/api`;
@@ -42,6 +56,7 @@ const MAX_PAGES = 10;      // a single day at one gym never needs more; stops a 
 const enabled = () => !!KEY;
 
 async function get(path, params = {}) {
+  if (!KEY) throw new Error(`Mariana Tek key problem. ${whyNoKey()}`);
   const url = new URL(BASE + path);
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') url.searchParams.set(k, v);
   const res = await fetch(url, {
@@ -2236,5 +2251,8 @@ async function setMemberPhoto(cid, dataUrl) {
   return { ok: true, photo: up.url || (await photoUrlFor(await userRecord(uid))) || null, via: `${path} ${up.how.field}` };
 }
 
-module.exports = { memberCard, setMemberPhoto, pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits, enabled, day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
+module.exports = { memberCard, setMemberPhoto, pushAvailability, searchMembers, packsFor, availabilityCheck, creditTestDry, probeCredits,
+  // Always on: with no key, calls fail with the reason instead of a bare "isn't connected yet".
+  enabled: () => true,
+  day, probe, milestones, checkIn, privates, bookPrivate, coachIdFor, privateCoaches, uidForToken, tokenFor, clientName,
   clockStatus, clockIn, clockOut, probeClock, CATEGORIES, scheduleRange, startScheduleSync, shiftsOn, shiftsSince, logShift, clockLabel };
