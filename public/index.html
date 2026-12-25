@@ -867,6 +867,29 @@ footer button.primary{background:var(--grad);box-shadow:0 10px 24px rgba(46,123,
 .tok.known{border-bottom-width:3px;border-bottom-color:var(--blue-hi)}
 .gloss{border-left-width:3px;border-radius:0 var(--r-sm) var(--r-sm) 0;background:var(--blue-soft)}
 
+/* ---- 6b. Loading ring ----------------------------------------------- */
+/* A mini Gauntlet: eight towers with the glow running 1 to 8, the same way
+ * round as the real ring, and the G in the middle. Only opacity and transform
+ * animate, so it stays smooth while the page is busy. See loader(). */
+.ld{display:flex;flex-direction:column;align-items:center;gap:14px;padding:28px 0;animation:ld-in .25s .1s both}
+#towers .ld{padding-top:12vh}
+.ld-ring{--d:132px;position:relative;width:var(--d);height:var(--d);flex:none}
+#towers .ld-ring{--d:184px}
+.ld-ring::before{content:'';position:absolute;inset:11%;border:2px solid var(--line);border-radius:50%}
+.ld-ring i{position:absolute;left:50%;top:50%;width:14%;height:14%;margin:-7%;border-radius:50%;
+  background:var(--card);box-shadow:inset 0 0 0 2px var(--line);
+  transform:rotate(calc(var(--i) * -45deg)) translateY(calc(var(--d) * .39))}
+.ld-ring i::after{content:'';position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle,#E9FBFF 0 18%,var(--cyan) 48%,var(--blue) 100%);
+  box-shadow:0 0 8px 1px var(--cyan),0 0 20px 5px var(--blue);
+  animation:ld-tower 2s linear infinite;animation-delay:calc(var(--i) * .25s - 2s)}
+.ld-ring svg{position:absolute;left:28%;top:28%;width:44%;height:44%;overflow:visible;animation:ld-g 2s ease-in-out infinite}
+.ld p{margin:0;color:var(--chalk);font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.1em;text-transform:uppercase;text-align:center}
+@keyframes ld-in{from{opacity:0}}
+@keyframes ld-tower{0%{opacity:1;transform:scale(1.15)}50%,86%{opacity:0;transform:scale(.8)}100%{opacity:1;transform:scale(1.15)}}
+@keyframes ld-g{50%{opacity:.78;transform:scale(.96)}}
+@media (prefers-reduced-motion:reduce){.ld-ring i::after{animation:none;opacity:.6}}   /* holds still, evenly lit; the global * rule misses ::after */
+
 /* ---- 7. Cards ------------------------------------------------------ */
 .wk,.news,.slot,.note-card,.scr,.clock,.compose,.miles,.evt,.ms-row,.rev{
   border:0;border-radius:var(--r-lg);background:var(--card);box-shadow:var(--shadow)}
@@ -1114,7 +1137,7 @@ textarea.tx-draft:focus{outline:none;border-color:var(--blue)}
       <input type="search" id="od-q" class="od-search" placeholder="Search: EMOM, Cossack squat, push, core, 12/21…" autocomplete="off">
       <div class="od-chips" id="od-chips"></div>
     </div>
-    <div id="od-list" class="od-list"><p class="sub">Loading the library…</p></div>
+    <div id="od-list" class="od-list"></div>
     <div class="od-link">
       <h3>Put any link on the TV</h3>
       <p class="sub">A YouTube video, Google Slides, a Canva design, a scoreboard, any web page. Paste the link, preview it, then send it.</p>
@@ -1272,7 +1295,7 @@ $('#main').addEventListener('scroll', () => {
 });
 
 async function load() {
-  $('#towers').innerHTML = '<p class="empty">Loading…</p>';
+  $('#towers').innerHTML = loader();
   loadScreen();   // runs alongside the day's data instead of waiting for it
   let d;
   try {
@@ -1293,6 +1316,7 @@ async function load() {
     $('#stamp').textContent = '';
     $('#pane-workout').innerHTML = '<p class="empty">Unavailable while the sheet connection is down.</p>';
     $('#pane-news').innerHTML = '<p class="empty">Unavailable while the sheet connection is down.</p>';
+    if (!members.data) $('#pane-members').innerHTML = '<p class="empty">Unavailable while the sheet connection is down.</p>';
     screenBox();    // the TV reads the sheet through its own route, so its check still stands
     return;
   }
@@ -1637,7 +1661,7 @@ $('#pane-workout').addEventListener('click', e => {
 
 async function openMonthPicker() {
   $('#dlg').showModal();
-  $('#sheet').innerHTML = '<p class="sub">Loading months…</p>';
+  $('#sheet').innerHTML = loader('Loading months…');
   let d;
   try {
     const r = await fetch('/api/programming/status');
@@ -1980,7 +2004,7 @@ function renderODList() {
 async function odLoad() {
   if (od.lib || od.loading) return;
   od.loading = true;
-  $('#od-list').innerHTML = '<p class="sub">Loading the library…</p>';
+  $('#od-list').innerHTML = loader('Loading the library…');
   renderOD();
   try {
     const d = await (await fetch('/api/tv/library')).json();
@@ -2084,7 +2108,7 @@ function renderNews() {
 const notes = { list: [], kind: 'note', loaded: false };
 
 function notesHtml() {
-  if (!notes.loaded) return '<p class="empty">Loading notes…</p>';
+  if (!notes.loaded) return loader('Loading notes…');
   if (!notes.list.length) return '<p class="empty">No coach notes yet.</p>';
   return notes.list.map(n => {
     const done = /^(done|closed)$/i.test(n.status);
@@ -2162,15 +2186,16 @@ function displayName() { return me.name; }
 async function bootIdentity() {
   me.email = (localStorage.getItem('gauntlet-email') || '').toLowerCase().trim();
   if (!me.email) return intake();
+  $('#pane-texts').innerHTML = loader('Loading texts…');
   try {
     const d = await (await fetch(`/api/whoami?email=${encodeURIComponent(me.email)}`)).json();
-    if (!d.known) return intake();          // record vanished from the sheet
+    if (!d.known) { $('#pane-texts').innerHTML = ''; return intake(); }   // record vanished from the sheet
     me.name = d.me.name;
     me.canConfirm = d.canConfirm; me.canAnnounce = d.canAnnounce; me.canSchedule = d.canSchedule;
     me.canCloseNotes = !!d.canCloseNotes;
     me.canText = !!d.canText;
     me.canAdmin = !!d.canAdmin;
-  } catch { return; }
+  } catch { $('#pane-texts').innerHTML = '<p class="empty">Couldn\'t check your sign-in. Reopen the app to try again.</p>'; return; }
   startTexts();
   $('#btn-confirm').hidden = !me.canConfirm;
   $('#btn-post').hidden = !me.canAnnounce;
@@ -2404,7 +2429,7 @@ function txList(list, empty) {
 function txHtml() {
   if (!me.canText) return '<p class="empty">Member texts are for the front desk team.</p>';
   if (tx.error) return `<p class="empty">${esc(tx.error)}</p>`;
-  if (!tx.loaded) return '<p class="empty">Loading texts…</p>';
+  if (!tx.loaded) return loader('Loading texts…');
   const r = tx.ready || {};
   const off = [['Quo', r.quo], ['Webhook', r.webhook], ['Agent', r.agent]].filter(x => !x[1]).map(x => x[0]);
   const live = off.length ? `<span class="tx-live off">${esc(off.join(', '))} not set</span>` : '<span class="tx-live">All systems on</span>';
@@ -2615,7 +2640,7 @@ function renderMembers() {
   if (members.view === 'outreach') { pane.innerHTML = tog + outreachHtml(); outreachMounted(); return; }
 
   const d = members.data;
-  if (!d) { pane.innerHTML = tog + '<p class="empty">Loading rosters…</p>'; return; }
+  if (!d) { pane.innerHTML = tog + loader('Loading rosters…'); return; }
   if (!d.enabled) { pane.innerHTML = '<p class="empty">Mariana Tek isn\'t connected yet.</p>'; return; }
   const label = { in: 'Checked in', noshow: 'No-show', waitlist: 'Waitlist', booked: 'Booked' };
   // Check-in is for today's classes only — tapping a name on next Tuesday's
@@ -2669,7 +2694,7 @@ const shortDate = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-US',
 
 function privatesHtml() {
   const d = members.priv;
-  if (!d) return '<p class="empty">Loading private lessons…</p>';
+  if (!d) return loader('Loading private lessons…');
   if (d.error) return `<p class="empty">${esc(d.error)}</p>`;
   if (!d.enabled) return '<p class="empty">Mariana Tek isn\'t connected yet.</p>';
   const scope = d.scope === 'mine' ? 'Your privates'
@@ -2822,7 +2847,7 @@ function paintCard() {
   const face = photo ? `<img class="mc-photo" src="${esc(photo)}" alt="">` : `<div class="mc-photo mc-ini">${esc(initials(name))}</div>`;
   let body = '';
   if (mc.error) body = `<p class="err">${esc(mc.error)}</p>`;
-  else if (!c) body = '<p class="sub">Loading from Mariana Tek…</p>';
+  else if (!c) body = loader('Loading from Mariana Tek…');
   else {
     const mem = c.memberships.length
       ? c.memberships.map(m => `<div class="mc-li"><b>${esc(m.name)}</b><span class="mc-tag ${/active/i.test(m.status) && !/in/i.test(m.status) ? 'ok' : ''}">${esc(m.status || '')}</span>
@@ -3058,7 +3083,7 @@ function outreachHtml() {
       <p>You're signed in as <b>${esc(ot.gate.email)}</b>. Ask Paul to add that email to Outreach.</p>
       <div class="ot-foot" style="justify-content:center"><button data-o="signout">Use a different account</button></div></div>`;
   const d = ot.data;
-  if (!d) return '<p class="empty">Loading outreach…</p>';
+  if (!d) return loader('Loading outreach…');
   const run = `<div class="ot-foot"><span>${d.ranAt ? 'Updated ' + esc(new Date(d.ranAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : 'Runs every Monday morning'}</span>
     <button data-o="run">${ot.busy ? 'Running… (1-2 min)' : 'Run now'}</button></div>`;
   if (d.empty) return '<p class="empty">No report yet. Run it once to pull this week from Mariana Tek.</p>' + run;
@@ -3363,7 +3388,7 @@ const pretty = d => d.toLocaleDateString('en-US', { weekday: 'long', month: 'sho
 async function loadSchedule({ quiet = false, fresh = false } = {}) {
   if (sched.view === 'week') return loadWeek();
   $('#pane-schedule').classList.remove('week');
-  if (!quiet) $('#pane-schedule').innerHTML = '<p class="empty">Loading…</p>';
+  if (!quiet) $('#pane-schedule').innerHTML = loader();
   const date = iso(sched.date);
   try {
     const r = await fetch(`/api/schedule?date=${date}&email=${encodeURIComponent(me.email || '')}${fresh ? '&fresh=1' : ''}`);
@@ -3628,7 +3653,7 @@ async function loadMissed() {
 
 async function missedDialog() {
   $('#dlg').showModal();
-  $('#sheet').innerHTML = '<h2>Not on your timesheet</h2><p class="sub">Checking the last two weeks…</p>';
+  $('#sheet').innerHTML = '<h2>Not on your timesheet</h2>' + loader('Checking the last two weeks…');
   await loadMissed();
   const m = clock.missed;
   if (!$('#dlg').open) return;
@@ -3689,7 +3714,7 @@ const fmtHM = t => { const [h, m] = t.split(':').map(Number); return `${(h % 12)
 
 async function openHours() {
   $('#dlg').showModal();
-  $('#sheet').innerHTML = '<h2>Private lesson hours</h2><p class="sub">Loading…</p>';
+  $('#sheet').innerHTML = '<h2>Private lesson hours</h2>' + loader();
   try {
     const r = await fetch(`/api/private-hours?email=${encodeURIComponent(me.email)}`);
     const d = await r.json(); if (!r.ok || d.error) throw new Error(d.error || r.status);
@@ -3822,7 +3847,7 @@ $('#pane-schedule').addEventListener('click', e => {
 
 async function loadWeek() {
   $('#pane-schedule').classList.add('week');
-  $('#pane-schedule').innerHTML = '<p class="empty">Loading…</p>';
+  $('#pane-schedule').innerHTML = loader();
   try {
     const r = await fetch(`/api/week?start=${iso(sched.date)}&email=${encodeURIComponent(me.email || '')}`);
     const d = await r.json();
@@ -4323,9 +4348,17 @@ function addSlot() {
 $('#btn-confirm').addEventListener('click', openConfirm);
 async function openConfirm() {
   $('#dlg').showModal();
-  $('#sheet').innerHTML = '<p class="sub">Loading the week…</p>';
-  const r = await fetch('/api/week/review');
-  const d = await r.json();
+  $('#sheet').innerHTML = loader('Loading the week…');
+  let d;
+  try {
+    const r = await fetch('/api/week/review');
+    d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
+  } catch (e) {
+    $('#sheet').innerHTML = `<h2>Confirm week</h2><p class="err">${esc(e.message)}</p>
+      <footer style="position:static;padding:0;background:none"><button onclick="dlg.close()">Close</button></footer>`;
+    return;
+  }
   $('#sheet').innerHTML = `
     <h2>Confirm ${esc(d.weekLabel || '')}</h2>
     <p class="sub">This is exactly what coaches will see Monday through Friday.</p>
@@ -4411,7 +4444,7 @@ $('#btn-settings').addEventListener('click', openSettings);
 async function openAdvanced() {
   const sheet = $('#sheet');
   const shell = inner => `<button class="adv-back" id="adv-back">‹ Settings</button><h2>Advanced</h2>${inner}`;
-  sheet.innerHTML = shell('<p class="sub">Checking every connection…</p>');
+  sheet.innerHTML = shell(loader('Checking every connection…'));
   $('#adv-back').onclick = openSettings;
   let d;
   try {
@@ -4458,6 +4491,15 @@ async function openAdvanced() {
   }
 }
 
+/** The mini ring with the glow going round, for anywhere a page is waiting. */
+function loader(label = 'Loading…') {
+  return `<div class="ld" role="status"><div class="ld-ring" aria-hidden="true">${
+    [0, 1, 2, 3, 4, 5, 6, 7].map(i => `<i style="--i:${i}"></i>`).join('')}
+    <svg viewBox="80 76 350 394"><path fill="#1546D8" stroke="#5AA2FF" stroke-width="7" d="M256 80Q345 84 425 135C428 300 370 410 256 466C140 410 82 300 85 135Q165 84 256 80Z"/>
+      <path fill="#F5F8FF" fill-rule="evenodd" d="M256 104Q335 106 405 148C405 290 360 380 256 437C150 380 105 290 105 148Q175 106 256 104ZM378 180Q320 140 256 137Q190 140 133 180C135 290 175 365 256 408C330 365 372 320 378 280Q320 254 256 252L220 254L230 296Q275 294 318 308Q295 355 256 385C205 350 175 290 174 200Q215 183 256 182Q325 187 378 222Z"/></svg></div>
+    <p>${esc(label)}</p></div>`;
+}
+
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 
 /* Lets Android offer "Install app" (full screen, its own icon). See sw.js. */
@@ -4466,6 +4508,9 @@ if ('serviceWorker' in navigator) {
 }
 
 (async () => {
+  // Every page shows the ring from the first moment, not a blank screen.
+  ['#towers', '#pane-workout', '#od-list', '#pane-schedule', '#pane-members', '#pane-news']
+    .forEach(id => { $(id).innerHTML = loader(); });
   await bootIdentity();   // permissions decide what the schedule pane offers
   load();
   loadSchedule();
