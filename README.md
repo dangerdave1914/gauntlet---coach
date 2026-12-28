@@ -38,6 +38,8 @@ App-Level Environment Variables:
 | `CONFIRMERS` | who can confirm a week's programming rollout |
 | `ANNOUNCERS` | who can post announcements — defaults to `CONFIRMERS` if unset |
 | `SCHEDULERS` | who can add class slots and assign coaches — defaults to `CONFIRMERS` |
+| `CONTROL_SCRIPT_URL` | the Master Control script's `/exec` URL, for curriculum control (below) |
+| `CONTROL_SCRIPT_SECRET` | must match that script's `APP_SECRET` — mark **Encrypt** |
 | `MT_API_KEY` | Mariana Tek Admin API key, for the Members pane — mark **Encrypt** |
 | `MT_SUBDOMAIN` | optional, defaults to `gauntletfitness` |
 | `MT_LOCATION` | optional, defaults to `48717` |
@@ -64,6 +66,27 @@ enforced server-side by typed email — honest but weak. Before this goes to the
 whole staff, put Cloudflare Access with Google login in front: point the
 domain's DNS at Cloudflare (proxied), origin = the App Platform URL, then swap
 the typed email for the `Cf-Access-Authenticated-User-Email` header.
+
+## Curriculum control (Combos → Edit & deploy)
+
+App admins (`ADMINS`), signed in with Google, can run the Master Control
+spreadsheet's Screen Controller from the app:
+
+- **Schedule**: the Master Schedule, every tier. Tap a combo to edit it, then
+  save, or save and push just that combo's slides. Push a day or the week.
+- **Rotations**: the weeks saved on V2 Curriculum. Load one into the Master
+  Schedule. The app warns first if the schedule has edits that aren't saved.
+- **Advanced**: push an Advanced Curriculum week, with the regular schedule
+  coming back by itself after a few hours if you want.
+
+`control/AppBridge.gs` is the app's way in. It lives in the spreadsheet's own
+Apps Script project beside the Screen Controller and calls its functions, so
+the rules, layout, mirroring and Screen Log are the same either way. Setup is
+in its header. Deploy it **signed in as the gym's Google account**: pushes run
+as whoever deploys it, and that account can edit every tower file.
+
+`control/AppBridge.gs` and `Code.gs` belong to two different Apps Script
+projects. Don't paste one into the other: each has its own `doPost`.
 
 ## How scheduling works
 
