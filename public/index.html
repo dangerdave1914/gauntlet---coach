@@ -1026,6 +1026,43 @@ textarea.tx-draft:focus{outline:none;border-color:var(--blue)}
 .tx-acts .tx-send:disabled{opacity:.5;box-shadow:none}
 .tx-acts .tx-skip{border:1px solid var(--line);background:transparent;color:var(--chalk);font-weight:500}
 .tx-open .err{margin-top:8px}
+/* ---- curriculum control (curriculum.js) ---- */
+#cur{position:fixed;inset:0;z-index:800;background:var(--ink);display:flex;flex-direction:column;padding-top:calc(env(safe-area-inset-top) + 12px)}
+#cur[hidden]{display:none}
+.cu-top{display:flex;align-items:center;justify-content:space-between;padding:0 var(--pad) 10px}
+.cu-top h1{font-size:calc(22px * min(var(--fs), 1.25))}
+.cu-x{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--white);font-size:20px;cursor:pointer}
+.cu-body{flex:1;overflow-y:auto;padding:4px var(--pad) calc(env(safe-area-inset-bottom) + 24px)}
+.cu-msg{margin:0 var(--pad) 10px;padding:11px 14px;border-radius:var(--r-sm);background:var(--blue-soft);font-size:calc(14px * var(--fs));max-height:28vh;overflow:auto}
+.cu-msg.ok{background:rgba(43,217,138,.14)}.cu-msg.bad{background:rgba(242,180,65,.16)}
+.cu-card{background:var(--card);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:16px;margin:0 0 14px}
+.cu-card h2{font-size:calc(20px * var(--fs))}
+.cu-card p{margin:6px 0 0;color:var(--chalk);font-size:calc(14px * var(--fs))}
+.cu-card p.warn{color:var(--warn)}
+.cu-btn{border:1px solid var(--line);background:var(--card);color:var(--white);border-radius:var(--pill);padding:12px 16px;margin:10px 0;min-height:44px;cursor:pointer;
+  font:600 calc(15px * var(--fs))/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.cu-btn.go{background:var(--blue);border-color:var(--blue);color:#fff}
+#cur button:disabled{opacity:.5}
+.cu-days{display:flex;gap:5px;margin-bottom:10px}
+.cu-days button{flex:1;min-width:0;min-height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--chalk);cursor:pointer;
+  font:600 calc(14px * min(var(--fs), 1.2)) 'Barlow Condensed',sans-serif;text-transform:uppercase}
+.cu-days button[aria-pressed="true"]{background:var(--white);color:var(--ink);border-color:var(--white)}
+.cu-note{display:block;margin:0 0 10px;color:var(--chalk);font-size:calc(14px * var(--fs))}
+.cu-note b{color:var(--white)}
+.cu-note select{font:inherit;font-size:16px;padding:8px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--card);color:var(--white)}
+.cu-issues{margin:0 0 12px;color:var(--warn);font-size:calc(14px * var(--fs))}
+.cu-issues summary{cursor:pointer;padding:6px 0}.cu-issues div{padding:3px 0;color:var(--white)}
+.cu-tower{margin-bottom:16px}
+.cu-tower h3{font-size:calc(15px * var(--fs));color:var(--chalk);margin-bottom:6px}
+.cu-cell{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:6px;font:inherit}
+button.cu-cell{cursor:pointer}
+.cu-cell.WHITE{background:#fff;color:#08172E}.cu-cell.BLUE{background:#1546D8;color:#fff}.cu-cell.BLACK{background:#000;color:#fff}
+.cu-tier{display:block;font:600 calc(12px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.1em;opacity:.8}
+.cu-combo{display:block;white-space:pre-line;font:600 calc(18px * var(--fs))/1.2 'Barlow Condensed',sans-serif}
+.cu-foot{display:flex;flex-wrap:wrap;gap:0 8px}.cu-foot .cu-btn{flex:1 1 auto}.cu-foot label{flex-basis:100%}
+.cu-week{display:block;width:100%;text-align:left;background:var(--card);color:var(--white);border:0;box-shadow:var(--shadow);border-radius:var(--r);padding:14px 16px;margin-bottom:10px;cursor:pointer;font:inherit}
+.cu-week b{display:block;font-size:calc(16px * var(--fs))}.cu-week span{color:var(--chalk);font-size:calc(13px * var(--fs))}
+#cu-text{width:100%;margin-top:12px;padding:12px;color:var(--white);font:600 calc(20px * var(--fs))/1.3 'Barlow Condensed',sans-serif}
 </style>
 </head>
 <body>
@@ -1118,6 +1155,7 @@ textarea.tx-draft:focus{outline:none;border-color:var(--blue)}
 <main id="main">
   <section id="pane-combos">
     <a class="sheetlink" href="https://docs.google.com/spreadsheets/d/1Bp7EJlnth2Q3pRQn0EEH9ftFNb2S_ir-NDXDxVtKZqs/edit?gid=1974776878#gid=1974776878" target="_blank" rel="noopener">Curriculum Control <span aria-hidden="true">↗</span></a>
+    <button class="sheetlink" id="btn-curriculum" hidden style="width:100%;border:0;cursor:pointer">Edit &amp; deploy curriculum</button>
     <div class="tier" role="group" aria-label="Tier">
       <button id="t-blue" aria-pressed="true">Blue</button>
       <button id="t-black" class="black" aria-pressed="false">Black</button>
@@ -2199,6 +2237,7 @@ async function bootIdentity() {
   startTexts();
   $('#btn-confirm').hidden = !me.canConfirm;
   $('#btn-post').hidden = !me.canAnnounce;
+  $('#btn-curriculum').hidden = !me.canAdmin;
 }
 
 /** First run only. Everything after this is silent. */
@@ -4518,6 +4557,8 @@ if ('serviceWorker' in navigator) {
   loadClock();
   loadMissed();
 })();
+$('#btn-curriculum').onclick = () => openCurriculum();
 </script>
+<script src="/curriculum.js?v=1"></script>
 </body>
 </html>

@@ -28,6 +28,8 @@
  *   MT_TIMECLOCK_PATH    (optional) defaults to /time_clock_shifts
  *   QUO_API_KEY, QUO_FROM, QUO_WEBHOOK_SECRET, ANTHROPIC_API_KEY, TEXTERS
  *                        member texting with an approval queue — see texts.js
+ *   CONTROL_SCRIPT_URL, CONTROL_SCRIPT_SECRET
+ *                        curriculum control from Combos — see curriculum.js
  *   TV_URL               (optional) the lobby TV Worker. Defaults to
  *                        https://gauntlet-bingo.dangerdave1914.workers.dev
  *   ADMINS               who sees Settings → Advanced (health checks, portals,
@@ -2575,6 +2577,13 @@ app.delete('/api/tv/now', async (req, res) => {
  * ever leave the server: only whether each one is set and whether it works. */
 const ADMINS = emails(process.env.ADMINS).length ? emails(process.env.ADMINS) : [...new Set([OWNER_EMAIL, ...ANNOUNCERS])];
 function isAdmin(email) { return ADMINS.includes(String(email || '').toLowerCase().trim()); }
+// Curriculum control (Combos -> Edit & deploy): changes the tower screens, so
+// it checks a Google sign-in against ADMINS rather than a typed email.
+require('./curriculum').mount(app, {
+  allowed: () => ADMINS,
+  nameFor: email => ((cache.staff || []).find(s => s.email === email) || {}).name,
+  changed: () => refresh().catch(e => console.error('refresh failed', e.message)),
+});
 const STARTED = new Date();
 const rollover = require('./rollover')({
   rpc, grid, updateRange, tabNames, sheet: PROGRAMMING, today: gymToday,
