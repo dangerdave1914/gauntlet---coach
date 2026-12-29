@@ -14,7 +14,8 @@
        &tier=BLUE   stay on one level
      It stays on one level until someone taps: a level's button goes to that
      level, anywhere else (or the arrow keys) to the next. The first tap also
-     goes full screen. -->
+     goes full screen. The day changes by itself at midnight in Chicago; tapping
+     the day letter looks ahead, and goes back to today 5 minutes after the last tap. -->
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
   #s{position:fixed;top:0;right:0;bottom:0;left:0;margin:auto;width:100rem;height:56.25rem;
@@ -22,6 +23,7 @@
   #t{position:absolute;top:9%;right:2%;bottom:9%;left:2%;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre;line-height:1.15}
   .b{position:absolute;display:flex;align-items:center;justify-content:center;border:.25rem solid var(--fg)}
   #d{right:1.2%;top:1.2%;width:4%;height:9%;font-size:2rem}
+  #d:after{content:'';position:absolute;top:-2rem;right:-2rem;bottom:-3rem;left:-4rem}   /* easier to hit */
   #f{right:1.1%;bottom:2.7%;width:17.6%;height:9%;font-size:1.7rem;font-weight:normal}
   #l{position:absolute;left:1.1%;bottom:2.7%;height:9%;display:flex}
   #l button{width:11rem;margin-right:1rem;border:.25rem solid #888;font:bold 1.7rem Arial,Helvetica,sans-serif;opacity:.55}
@@ -39,7 +41,8 @@
   var secs = q.has('secs') ? Math.max(0, Number(q.get('secs')) || 0) : 0;
   var TIERS = ['WHITE', 'BLUE', 'BLACK'], only = TIERS.indexOf(String(q.get('tier') || '').toUpperCase());
   var START = { Tuesday: 0, Wednesday: 3, Thursday: 6, Friday: 9, Saturday: 12, Monday: 15 };   // slide order in the tower files
-  var BADGE = { Monday: 'M', Tuesday: 'T', Wednesday: 'W', Thursday: 'TH', Friday: 'F', Saturday: 'S' };
+  var BADGE = { Monday: 'M', Tuesday: 'T', Wednesday: 'W', Thursday: 'TH', Friday: 'F', Saturday: 'S', Sunday: 'SU' };
+  var WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], ahead = '', back;
   var KEY = 'gauntlet-screen-' + id, now = null, i = 0, set = [], shown = '', timer, $ = function (x) { return document.getElementById(x); };
   try { now = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 
@@ -67,14 +70,14 @@
     set = []; $('l').hidden = true;
     if (!/^[1-8][AB]$/.test(id)) return say('Add the screen to the address\nlike ?s=1A');
     if (!now || !now.combos) return say('Screen ' + id + ' is ready\nActivate it in the coach app');
-    var day = today();
-    if (day !== shown) { shown = day; i = 0; }
-    if (START[day] == null) return say('GAUNTLET');
+    if (today() !== shown) { shown = today(); ahead = ''; i = 0; }
+    var day = ahead || shown;
+    if (START[day] == null) return paint('GAUNTLET', 'BLACK', day, true);
     set = now.combos.slice(START[day], START[day] + 3).map(function (text, n) { return { text: text, tier: id[0] === '2' ? 'BLUE' : TIERS[n], n: n }; })
       .filter(function (c) { return c.text && (only < 0 || c.n === only); });
     // Tower 2 has the same text at every level, so there's nothing to turn through.
     set = set.filter(function (c, n) { return !n || c.text !== set[0].text || c.tier !== set[0].tier; });
-    if (!set.length) return say('Nothing for ' + day);
+    if (!set.length) return paint('Nothing for ' + day, 'BLACK', day, true);
     i = (i % set.length + set.length) % set.length;
     paint(set[i].text, set[i].tier, day);
     $('l').hidden = set.length < 2;
@@ -83,6 +86,13 @@
       b.setAttribute('aria-pressed', set[i].n === +b.dataset.n);
     });
   }
+  function nextDay() {
+    ahead = WEEK[(WEEK.indexOf(ahead || shown) + 1) % 7];
+    if (ahead === shown) ahead = '';
+    i = 0; move(0);
+  }
+  /** Back to today once nobody has touched it for 5 minutes. */
+  function touched() { clearTimeout(back); if (ahead) back = setTimeout(function () { ahead = ''; i = 0; move(0); }, 3e5); }
   function move(n) { i += n; draw(); clearInterval(timer); if (secs) timer = setInterval(function () { i++; draw(); }, secs * 1000); }
 
   function check() {
@@ -111,8 +121,10 @@
   }
   addEventListener('click', function (e) { awake();
     var went = fullScreen(), n = e.target.dataset && e.target.dataset.n;
-    if (n != null) { set.forEach(function (c, k) { if (c.n === +n) i = k; }); move(0); }
+    if (e.target.id === 'd') nextDay();
+    else if (n != null) { set.forEach(function (c, k) { if (c.n === +n) i = k; }); move(0); }
     else if (!went) move(1);
+    touched();
   });
   addEventListener('keydown', function (e) {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') move(1);
