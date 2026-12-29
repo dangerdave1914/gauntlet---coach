@@ -16,19 +16,32 @@
   document.body.appendChild(box);
 
   async function api(path, body) {
-    const r = await fetch('/api/curriculum' + path, { credentials: 'same-origin', ...(body && {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
-    const d = await r.json().catch(() => ({ error: `Server returned ${r.status}` }));
+    // A phone can drop a request without ever failing it (iPhones and iPads do,
+    // coming back from the Google sign-in), so nothing waits forever.
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), body ? 100000 : 30000);
+    let r, d;
+    try {
+      r = await fetch('/api/curriculum' + path, { credentials: 'same-origin', signal: stop.signal, ...(body && {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+      d = await r.json().catch(e => { if (stop.signal.aborted) throw e; return { error: `Server returned ${r.status}` }; });
+    } catch (e) {
+      throw new Error(!stop.signal.aborted ? 'No connection. Check the wifi and try again.'
+        : body ? 'No answer yet. It may still have finished: close this and open it again to check.' : 'The spreadsheet took too long to answer.');
+    } finally { clearTimeout(t); }
     if (r.status === 401) { cu.gate = { need: 'signin', clientId: d.clientId }; throw new Error('Sign in again.'); }
     if (r.status === 403) { cu.gate = { need: 'allow', email: d.email }; throw new Error('Not on the admin list.'); }
     if (!r.ok || d.error) throw new Error(d.error || `Server returned ${r.status}`);
     return d;
   }
 
+  let turn = 0;
   async function refresh() {
-    cu.err = null;
-    try { cu.data = await api(''); cu.gate = null; }
-    catch (e) { if (!cu.gate) { if (cu.data) cu.msg = { bad: true, text: e.message }; else cu.err = e.message; } }
+    const mine = ++turn;   // a newer refresh takes over from a stuck one
+    cu.err = null; cu.slow = false;
+    const slow = setTimeout(() => { if (mine === turn && !cu.data) { cu.slow = true; render(); } }, 8000);
+    try { const d = await api(''); if (mine !== turn) return; cu.data = d; cu.gate = null; }
+    catch (e) { if (mine !== turn) return; if (!cu.gate) { if (cu.data) cu.msg = { bad: true, text: e.message }; else cu.err = e.message; } }
+    finally { clearTimeout(slow); }
     render();
   }
 
@@ -260,7 +273,7 @@
     const ta = $('#cu-text'); if (ta && cu.edit) cu.edit.draft = ta.value;
     const old = box.querySelector('.cu-body'), key = [cu.view, !!cu.edit, cu.week && cu.week.row].join(), keep = old && old.dataset.key === key ? old.scrollTop : 0;
     const body = cu.gate ? gateHtml() : cu.err ? `<p class="empty">${esc(cu.err)}</p><button class="cu-btn" data-cu="refresh">Try again</button>`
-      : !cu.data ? loader('Loading curriculum…') : cu.edit ? editHtml()
+      : !cu.data ? loader('Loading curriculum…') + (cu.slow ? '<p class="empty">This is taking longer than usual.</p><button class="cu-btn" data-cu="retry">Try again</button>' : '') : cu.edit ? editHtml()
       : `<div class="tier" role="group" aria-label="View">${[['live', 'Schedule'], ['weeks', 'Rotations'], ['advanced', 'Advanced'], ['screens', 'Screens']].map(([k, n]) =>
           `<button data-cu="view" data-v="${k}" aria-pressed="${cu.view === k}">${n}</button>`).join('')}</div>${cu.view === 'live' ? liveHtml() : cu.view === 'screens' ? screensHtml() : weeksHtml()}`;
     box.innerHTML = `<div class="cu-top"><h1>Curriculum control</h1><button class="cu-x" data-cu="close" aria-label="Close">✕</button></div>
@@ -295,12 +308,14 @@
       document.head.appendChild(sc);
     }
     sc.addEventListener('load', go);
+    const failed = () => { const el = $('#cu-gerr'); if (el && !(window.google && google.accounts)) { sc.remove(); el.textContent = 'Google\'s sign-in button didn\'t load. Check the connection, turn off any ad or content blocker, then close this and open it again.'; } };
+    sc.addEventListener('error', failed); setTimeout(failed, 10000);
   }
 
   box.addEventListener('click', e => {
     const b = e.target.closest('[data-cu]'); if (!b) return;
     const act = {
-      close, refresh, save: saveWeek, load: loadWeek,
+      close, refresh: () => { cu.err = null; render(); refresh(); }, retry: () => { cu.slow = false; render(); refresh(); }, save: saveWeek, load: loadWeek,
       view: () => { cu.view = b.dataset.v; cu.week = null; cu.seq++; cu.msg = null; if (cu.view === 'screens') loadScreens(); else render(); },
       day: () => { cu.day = b.dataset.d; render(); },
       week: () => openWeek(b.dataset.src, (b.dataset.src === 'ADVANCED' ? cu.data.advanced : cu.data.standard)[Number(b.dataset.i)]),
@@ -319,6 +334,8 @@
     }[b.dataset.cu];
     if (act) act();
   });
+  // Back from the sign-in or another app while still waiting: ask again.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !box.hidden && !cu.gate && !cu.data && !cu.err) refresh(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) close(); });
 
   window.openCurriculum = open;
