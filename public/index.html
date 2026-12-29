@@ -1062,6 +1062,11 @@ button.cu-cell{cursor:pointer}
 .cu-foot{display:flex;flex-wrap:wrap;gap:0 8px}.cu-foot .cu-btn{flex:1 1 auto}.cu-foot label{flex-basis:100%}
 .cu-week{display:block;width:100%;text-align:left;background:var(--card);color:var(--white);border:0;box-shadow:var(--shadow);border-radius:var(--r);padding:14px 16px;margin-bottom:10px;cursor:pointer;font:inherit}
 .cu-week b{display:block;font-size:calc(16px * var(--fs))}.cu-week span{color:var(--chalk);font-size:calc(13px * var(--fs))}
+#cur .tier button{padding-left:2px;padding-right:2px;letter-spacing:0;font-size:calc(12px * var(--fs));min-width:0}
+.cu-scr{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:8px}
+.cu-scr div{flex:1;min-width:0}.cu-scr b,.cu-scr span,.cu-scr a{display:block}
+.cu-scr span,.cu-scr a{color:var(--chalk);font-size:calc(13px * var(--fs))}.cu-scr .warn{color:var(--warn)}
+.cu-scr a{color:var(--blue-hi);word-break:break-all;padding:4px 0}
 #cu-text{width:100%;margin-top:12px;padding:12px;color:var(--white);font:600 calc(20px * var(--fs))/1.3 'Barlow Condensed',sans-serif}
 </style>
 </head>
@@ -4559,6 +4564,6 @@ if ('serviceWorker' in navigator) {
 })();
 $('#btn-curriculum').onclick = () => openCurriculum();
 </script>
-<script src="/curriculum.js?v=1"></script>
+<script src="/curriculum.js?v=2"></script>
 </body>
 </html>

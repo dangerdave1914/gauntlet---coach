@@ -4,7 +4,7 @@
 (() => {
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const TIERS = ['WHITE', 'BLUE', 'BLACK'];
-  const cu = { data: null, gate: null, err: null, view: 'live', day: 'Monday', week: null, edit: null, busy: '', msg: null, seq: 0 };
+  const cu = { data: null, gate: null, err: null, view: 'live', day: 'Monday', week: null, edit: null, busy: '', msg: null, seq: 0, screens: null };
   const today = () => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long' }).format(new Date());
   const box = document.createElement('div');
   box.id = 'cur'; box.hidden = true;
@@ -41,11 +41,11 @@
 
   function open() {
     cu.day = DAYS.includes(today()) ? today() : 'Monday';
-    cu.view = 'live'; cu.week = null; cu.edit = null; cu.msg = null; cu.gate = null; cu.data = null; cu.err = null;
+    cu.view = 'live'; cu.week = null; cu.screens = null; cu.edit = null; cu.msg = null; cu.gate = null; cu.data = null; cu.err = null;
     box.hidden = false; render(); refresh();
   }
   function close() {
-    if (cu.busy && !confirm('Still working. If you close now, days that haven\'t been pushed yet won\'t be.')) return;
+    if (cu.busy && !confirm('Still working. If you close now, anything not finished yet won\'t be.')) return;
     cu.seq++; box.hidden = true;
     if (typeof load === 'function') load();
   }
@@ -60,35 +60,36 @@
     let updated = 0;
     for (const d of days) {
       if (seq !== cu.seq) return;
-      step(`Pushing ${d}${days.length > 1 ? ` (${done.length + 1} of ${days.length})` : ''}…`);
+      step(`Syncing ${d}${days.length > 1 ? ` (${done.length + 1} of ${days.length})` : ''}…`);
       try {
         let r = await api('/push', { ...opts, day: d });
         if (r.needsForce) {   // edited in the sheet since this page loaded
-          if (!confirm(`${d} has ${r.issues.length} rule issue(s). Push anyway?\n\n${list(r.issues)}`)) throw new Error('Stopped.');
+          if (!confirm(`${d} has ${r.issues.length} rule issue(s). Sync anyway?\n\n${list(r.issues)}`)) throw new Error('Stopped.');
           r = await api('/push', { ...opts, day: d, force: true });
         }
         updated += r.updated; r.errors.forEach(e => errors.add(e)); done.push(d);
       } catch (e) {
-        throw new Error(`${done.length ? done.join(', ') + ' pushed. ' : ''}${d}: ${e.message}`);
+        throw new Error(`${done.length ? done.join(', ') + ' synced. ' : ''}${d}: ${e.message}`);
       }
     }
-    cu.msg = { bad: errors.size > 0, text: `${done.join(', ')}: ${updated} slides updated.` +
-      (errors.size ? ` Not updated: ${[...errors].join(' · ')}` : '') };
+    cu.msg = { bad: errors.size > 0, text: `${done.join(', ')} synced: ${updated} slides updated.` +
+      (errors.size ? ` Not updated: ${[...errors].join(' · ')}.` : '') + ' Activate the screens when you want it showing.', activate: [] };
   }
 
   function pushStandard(days) {
     const abbr = days.map(d => ` ${d.slice(0, 3)}: `);
     const issues = cu.data.issues.filter(x => abbr.some(a => x.includes(a)));
-    if (!confirm(`Push "${cu.data.title}" to the tower screens?\n\n${days.join(', ')}. This replaces what's on them now.` +
+    if (!confirm(`Sync "${cu.data.title}" to the tower slides?\n\n${days.join(', ')}. The screens change when you activate them.` +
       (issues.length ? `\n\n${issues.length} rule issue(s):\n${list(issues)}` : ''))) return;
-    run('Pushing…', () => push(days, { source: 'STANDARD', force: issues.length > 0 }));
+    run('Syncing…', () => push(days, { source: 'STANDARD', force: issues.length > 0 }));
   }
 
   function pushAdvanced(days) {
     const w = cu.week, hours = days.length === 1 && days[0] === today() ? Number($('#cu-restore').value) : 0;
-    if (!confirm(`Push Advanced "${w.theme}" to the tower screens?\n\n${days.join(', ')}. ` +
-      (hours ? `The regular schedule comes back in ${hours} hour(s).` : 'It stays up until you push the regular schedule again.'))) return;
-    run('Pushing…', () => push(days, { source: 'ADVANCED', row: w.row, theme: w.theme, restoreHours: hours }));
+    if (!confirm(`Sync Advanced "${w.theme}" to the tower slides?\n\n${days.join(', ')}. ` +
+      'The screens change when you activate them. ' +
+      (hours ? `The regular schedule comes back on its own in ${hours} hour(s).` : 'It stays until you sync the regular schedule again.'))) return;
+    run('Syncing…', () => push(days, { source: 'ADVANCED', row: w.row, theme: w.theme, restoreHours: hours }));
   }
 
   async function openWeek(source, w) {
@@ -103,7 +104,7 @@
 
   function loadWeek() {
     const w = cu.week;
-    if (!confirm(`Load "${w.theme}" into the Master Schedule?\n\nThe tower screens don't change until you push.`)) return;
+    if (!confirm(`Load "${w.theme}" into the Master Schedule?\n\nThe tower screens don't change until you sync and activate.`)) return;
     run('Loading…', async () => {
       const r = await api('/load', { row: w.row, theme: w.theme });
       if (r.needsForce) {
@@ -111,7 +112,7 @@
         await api('/load', { row: w.row, theme: w.theme, force: true });
       }
       cu.week = null; cu.view = 'live';
-      cu.msg = { text: `Loaded "${w.theme}". Push it when you're ready.` };
+      cu.msg = { text: `Loaded "${w.theme}". Sync it when you're ready.` };
     });
   }
 
@@ -136,19 +137,49 @@
       const name = `Tower ${c.tower} ${c.tier}, ${c.day}`;
       const r = await api('/cell', { tower: c.tower, tier: c.tier, day: c.day, text, was: c.was });
       cu.edit = null;
-      if (!andPush || (r.issues.length && !confirm(`Saved, but it breaks a rule. Push anyway?\n\n${list(r.issues)}`))) {
-        cu.msg = { text: `${name} saved. It isn't on the screens yet.` }; return;
+      if (!andPush || (r.issues.length && !confirm(`Saved, but it breaks a rule. Sync anyway?\n\n${list(r.issues)}`))) {
+        cu.msg = { text: `${name} saved in the schedule. The slides haven't changed.` }; return;
       }
-      step('Updating the screens…');
+      step('Updating the slides…');
       try {
         const p = await api('/cell/push', { tower: c.tower, tier: c.tier, day: c.day });
         cu.msg = p.errors.length ? { bad: true, text: `${name} saved. ${p.updated} slides updated. Not updated: ${p.errors.join(' · ')}` }
-          : { text: `${name} saved and on the screens.` };
-      } catch (e) { throw new Error(`${name} is saved, but the screens weren't updated: ${e.message}`); }
+          : { text: `${name} saved and synced. Activate it when you want it showing.` };
+        if (p.updated) cu.msg.activate = c.tower === 2 ? [c.tier === 'WHITE' ? '2A' : '2B'] : [`${c.tower}A`, `${c.tower}B`];
+      } catch (e) { throw new Error(`${name} is saved, but the slides weren't updated: ${e.message}`); }
     });
   }
 
+  async function loadScreens() {
+    const seq = ++cu.seq; cu.screens = null; render();
+    try { const d = await api('/screens'); if (seq === cu.seq) cu.screens = d.screens; }
+    catch (e) { if (seq === cu.seq) { cu.screens = []; cu.msg = { bad: true, text: e.message }; } }
+    render();
+  }
+
+  const names = l => l.length === 1 ? `Screen ${l[0]}` : `Screens ${l.join(' and ')}`;
+  /** No screens named means all of them. */
+  function activate(screens) {
+    if (!screens.length && !confirm('Activate every tower screen?\n\nThey all switch to what\'s on their slides now.')) return;
+    run(screens.length ? `Activating ${names(screens).toLowerCase()}…` : 'Activating all screens…', async () => {
+      const r = await api('/activate', screens.length ? { screens } : { all: true });
+      cu.msg = { bad: r.errors.length > 0, text: (r.activated.length ? `${screens.length ? names(r.activated) : r.activated.length + ' screens'} activated. The change shows within about 30 seconds.` : 'Nothing was activated.') +
+        (r.errors.length ? ` Not activated: ${r.errors.join(' · ')}` : '') };
+    }).then(() => { if (cu.view === 'screens' && !box.hidden) loadScreens(); });
+  }
+
   /* ---------- drawing ---------- */
+
+  function screensHtml() {
+    if (!cu.screens) return loader('Checking the screens…');
+    const when = at => new Date(at).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return `<div class="cu-card"><p>Syncing updates the slides. Activating puts them on the screen. A screen has to be playing its own link below for this to reach it.</p>
+      <button class="cu-btn go" data-cu="actall">Activate all screens</button></div>${cu.screens.map(x => `<div class="cu-scr">
+      <div><b>Tower ${esc(x.screen)}</b><span class="${x.error || x.waiting ? 'warn' : ''}">${x.error ? 'Slides file: ' + esc(x.error)
+        : !x.at ? 'Not activated yet' : x.waiting ? 'Changes waiting' : 'Showing the latest'}${x.at ? ' · activated ' + esc(when(x.at)) : ''}</span>
+        <a href="/screen.html?s=${esc(x.screen)}" target="_blank" rel="noopener">${esc(location.host)}/screen.html?s=${esc(x.screen)}</a></div>
+      <button class="cu-btn" data-cu="act" data-s="${esc(x.screen)}" ${x.error ? 'disabled' : ''} aria-label="Activate Tower ${esc(x.screen)}">Activate</button></div>`).join('')}`;
+  }
 
   const onScreen = (tower, tier) => !(tower === 2 && tier === 'BLACK');
   const liveOn = d => { const l = cu.data.live[d]; return !l ? 'Not known' : l.source === 'ADVANCED' ? 'Advanced' : 'Schedule'; };
@@ -172,10 +203,10 @@
         ${d.savedAs ? '<p>Saved in V2 Curriculum.</p>' : `<p class="warn">Has edits that aren't saved in V2 Curriculum.</p><button class="cu-btn" data-cu="save">Save this version</button>`}
         ${d.restore ? `<p class="warn">The regular schedule comes back for ${esc(d.restore.day)} at ${esc(d.restore.at)}.</p><button class="cu-btn" data-cu="norestore">Cancel that</button>` : ''}</div>
       ${dayChips()}
-      <p class="cu-note">${cu.day} on the screens: <b>${liveOn(cu.day)}</b>${l ? ` ${l.week ? '(' + esc(l.week) + ') ' : ''}· last full push ${esc(l.at)}` : ''}</p>
+      <p class="cu-note">${cu.day} on the slides: <b>${liveOn(cu.day)}</b>${l ? ` ${l.week ? '(' + esc(l.week) + ') ' : ''}· last full sync ${esc(l.at)}` : ''}</p>
       ${issues.length ? `<details class="cu-issues"><summary>${issues.length} rule issue${issues.length > 1 ? 's' : ''} on ${cu.day}</summary>${issues.map(x => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
       <p class="cu-note">Tap a combo to edit it.</p>${gridHtml(d.schedule, true)}
-      <div class="cu-foot"><button class="cu-btn go" data-cu="push1">Push ${cu.day}</button><button class="cu-btn" data-cu="pushall">Push whole week</button></div>`;
+      <div class="cu-foot"><button class="cu-btn go" data-cu="push1">Sync ${cu.day}</button><button class="cu-btn" data-cu="pushall">Sync whole week</button></div>`;
   }
 
   function weeksHtml() {
@@ -186,10 +217,10 @@
         : '<p class="empty">Nothing saved here yet.</p>';
     }
     const restore = adv && cu.day === today() ? `<label class="cu-note">Bring the regular schedule back <select id="cu-restore">
-      <option value="0">when I push it</option><option value="1">in 1 hour</option><option value="2" selected>in 2 hours</option><option value="3">in 3 hours</option></select></label>` : '';
+      <option value="0">when I sync it</option><option value="1">in 1 hour</option><option value="2" selected>in 2 hours</option><option value="3">in 3 hours</option></select></label>` : '';
     return `<button class="cu-btn" data-cu="weeks">‹ All weeks</button><div class="cu-card"><h2>${esc(w.theme)}</h2><p>Week ${w.num}</p></div>
       ${w.schedule ? dayChips() + gridHtml(w.schedule, false) + `<div class="cu-foot">${restore}${adv
-        ? `<button class="cu-btn go" data-cu="adv1">Push ${cu.day}</button><button class="cu-btn" data-cu="advall">Push whole week</button>`
+        ? `<button class="cu-btn go" data-cu="adv1">Sync ${cu.day}</button><button class="cu-btn" data-cu="advall">Sync whole week</button>`
         : '<button class="cu-btn go" data-cu="load">Load into Master Schedule</button>'}</div>` : loader('Loading week…')}`;
   }
 
@@ -202,7 +233,7 @@
         : 'Write it for the A screen (right foot). The B screen is mirrored for you.'} Each line here is a line on the screen.</p>
       <textarea id="cu-text" rows="5" maxlength="500" autocapitalize="characters" spellcheck="false" aria-label="Combo">${esc(c.draft)}</textarea>
       <div class="err">${esc(c.err || '')}</div>
-      <div class="cu-foot">${screen ? '<button class="cu-btn go" data-cu="savepush">Save and push</button>' : ''}<button class="cu-btn" data-cu="savecell">Save only</button></div></div>`;
+      <div class="cu-foot">${screen ? '<button class="cu-btn go" data-cu="savepush">Save and sync</button>' : ''}<button class="cu-btn" data-cu="savecell">Save only</button></div></div>`;
   }
 
   function gateHtml() {
@@ -218,10 +249,11 @@
     const old = box.querySelector('.cu-body'), key = [cu.view, !!cu.edit, cu.week && cu.week.row].join(), keep = old && old.dataset.key === key ? old.scrollTop : 0;
     const body = cu.gate ? gateHtml() : cu.err ? `<p class="empty">${esc(cu.err)}</p><button class="cu-btn" data-cu="refresh">Try again</button>`
       : !cu.data ? loader('Loading curriculum…') : cu.edit ? editHtml()
-      : `<div class="tier" role="group" aria-label="View">${[['live', 'Schedule'], ['weeks', 'Rotations'], ['advanced', 'Advanced']].map(([k, n]) =>
-          `<button data-cu="view" data-v="${k}" aria-pressed="${cu.view === k}">${n}</button>`).join('')}</div>${cu.view === 'live' ? liveHtml() : weeksHtml()}`;
+      : `<div class="tier" role="group" aria-label="View">${[['live', 'Schedule'], ['weeks', 'Rotations'], ['advanced', 'Advanced'], ['screens', 'Screens']].map(([k, n]) =>
+          `<button data-cu="view" data-v="${k}" aria-pressed="${cu.view === k}">${n}</button>`).join('')}</div>${cu.view === 'live' ? liveHtml() : cu.view === 'screens' ? screensHtml() : weeksHtml()}`;
     box.innerHTML = `<div class="cu-top"><h1>Curriculum control</h1><button class="cu-x" data-cu="close" aria-label="Close">✕</button></div>
-      <div role="status" aria-live="polite">${cu.busy ? `<div class="cu-msg">${esc(cu.busy)}</div>` : cu.msg ? `<div class="cu-msg ${cu.msg.bad ? 'bad' : 'ok'}">${esc(cu.msg.text)}</div>` : ''}</div>
+      <div role="status" aria-live="polite">${cu.busy ? `<div class="cu-msg">${esc(cu.busy)}</div>` : cu.msg ? `<div class="cu-msg ${cu.msg.bad ? 'bad' : 'ok'}">${esc(cu.msg.text)}${cu.msg.activate ? `<div class="cu-foot">${cu.msg.activate.length
+        ? `<button class="cu-btn go" data-cu="act" data-s="${cu.msg.activate.join()}">Activate ${cu.msg.activate.join(' + ')}</button>` : ''}<button class="cu-btn" data-cu="actall">Activate all screens</button></div>` : ''}</div>` : ''}</div>
       <div class="cu-body" data-key="${esc(key)}">${body}</div>`;
     box.querySelector('.cu-body').scrollTop = keep;
     if (cu.busy) box.querySelectorAll('.cu-body button,.cu-body textarea,.cu-body select').forEach(b => { b.disabled = true; });
@@ -257,10 +289,11 @@
     const b = e.target.closest('[data-cu]'); if (!b) return;
     const act = {
       close, refresh, save: saveWeek, load: loadWeek,
-      view: () => { cu.view = b.dataset.v; cu.week = null; cu.seq++; cu.msg = null; render(); },
+      view: () => { cu.view = b.dataset.v; cu.week = null; cu.seq++; cu.msg = null; if (cu.view === 'screens') loadScreens(); else render(); },
       day: () => { cu.day = b.dataset.d; render(); },
       week: () => openWeek(b.dataset.src, (b.dataset.src === 'ADVANCED' ? cu.data.advanced : cu.data.standard)[Number(b.dataset.i)]),
       weeks: () => { cu.week = null; cu.seq++; render(); },
+      act: () => activate(b.dataset.s.split(',')), actall: () => activate([]),
       push1: () => pushStandard([cu.day]), pushall: () => pushStandard(DAYS),
       adv1: () => pushAdvanced([cu.day]), advall: () => pushAdvanced(DAYS),
       edit: () => {
@@ -269,7 +302,7 @@
       },
       back: () => { cu.edit = null; render(); },
       savecell: () => saveCell(false), savepush: () => saveCell(true),
-      norestore: () => run('Cancelling…', async () => { await api('/restore/cancel', {}); cu.msg = { text: 'Cancelled. Push the regular schedule when you want it back.' }; }),
+      norestore: () => run('Cancelling…', async () => { await api('/restore/cancel', {}); cu.msg = { text: 'Cancelled. Sync the regular schedule when you want it back.' }; }),
       signout: () => fetch('/api/auth/logout', { method: 'POST' }).then(() => { cu.gate = null; render(); refresh(); }),
     }[b.dataset.cu];
     if (act) act();

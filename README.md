@@ -73,10 +73,10 @@ App admins (`ADMINS`), signed in with Google, can run the Master Control
 spreadsheet's Screen Controller from the app:
 
 - **Schedule**: the Master Schedule, every tier. Tap a combo to edit it, then
-  save, or save and push just that combo's slides. Push a day or the week.
+  save, or save and sync just that combo's slides. Sync a day or the week.
 - **Rotations**: the weeks saved on V2 Curriculum. Load one into the Master
   Schedule. The app warns first if the schedule has edits that aren't saved.
-- **Advanced**: push an Advanced Curriculum week, with the regular schedule
+- **Advanced**: sync an Advanced Curriculum week, with the regular schedule
   coming back by itself after a few hours if you want.
 
 `control/AppBridge.gs` is the app's way in. It lives in the spreadsheet's own
@@ -84,6 +84,21 @@ Apps Script project beside the Screen Controller and calls its functions, so
 the rules, layout, mirroring and Screen Log are the same either way. Setup is
 in its header. Deploy it **signed in as the gym's Google account**: pushes run
 as whoever deploys it, and that account can edit every tower file.
+
+### Activating screens
+
+Syncing changes the Google Slides files. **Activating** is what changes a tower
+screen: one from the **Screens** tab, both of a tower's after an edit, or all of
+them. A running Google slideshow can't be refreshed from outside, so each tower
+tablet plays its own page instead, `/screen.html?s=1A` to `?s=8B`. It shows the
+day's combos in the same layout as last activated, checks every 10 seconds, and
+keeps showing what it has if the wifi drops. Tap once for full screen, then tap
+to move on. `&secs=15` sets the seconds per combo (default 10, 0 = by hand) and
+`&tier=BLUE` holds one level. The pages need no sign-in and show only combos.
+
+An Advanced week with a restore time also activates the regular day on every
+screen when it comes back. After changing `AppBridge.gs`, paste it into the
+script and deploy a **new version**, or the app keeps talking to the old one.
 
 `control/AppBridge.gs` and `Code.gs` belong to two different Apps Script
 projects. Don't paste one into the other: each has its own `doPost`.

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Gauntlet tower screen</title>
+<!-- What a tower screen plays: /screen.html?s=1A
+     Shows today's White, Blue and Black combos as last activated in the coach
+     app, laid out like the Google Slides, and switches by itself when that
+     screen is activated again. Never blanks on a dropped connection.
+       &secs=15     seconds on each combo (default 10; 0 = change by hand)
+       &tier=BLUE   stay on one level
+     The first tap goes full screen; after that a tap (or the arrow keys) moves
+     between combos. -->
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
+  #s{position:fixed;top:0;right:0;bottom:0;left:0;margin:auto;width:100rem;height:56.25rem;
+    background:var(--bg);color:var(--fg);font-family:Arial,Helvetica,sans-serif;font-weight:bold}
+  #t{position:absolute;top:9%;right:2%;bottom:9%;left:2%;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre;line-height:1.15}
+  .b{position:absolute;display:flex;align-items:center;justify-content:center;border:.25rem solid var(--fg)}
+  #d{right:1.2%;top:1.2%;width:4%;height:9%;font-size:2rem}
+  #f{right:1.1%;bottom:2.7%;width:17.6%;height:9%;font-size:1.7rem;font-weight:normal}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="s"><div id="t"><span id="x"></span></div><div class="b" id="d"></div><div class="b" id="f"></div></div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var id = String(q.get('s') || '').toUpperCase(), side = id.slice(-1);
+  var secs = q.has('secs') ? Math.max(0, Number(q.get('secs')) || 0) : 10;
+  var TIERS = ['WHITE', 'BLUE', 'BLACK'], only = TIERS.indexOf(String(q.get('tier') || '').toUpperCase());
+  var START = { Tuesday: 0, Wednesday: 3, Thursday: 6, Friday: 9, Saturday: 12, Monday: 15 };   // slide order in the tower files
+  var BADGE = { Monday: 'M', Tuesday: 'T', Wednesday: 'W', Thursday: 'TH', Friday: 'F', Saturday: 'S' };
+  var KEY = 'gauntlet-screen-' + id, now = null, i = 0, timer, $ = function (x) { return document.getElementById(x); };
+  try { now = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+
+  function today() { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long' }).format(new Date()); }
+  function say(text) { paint(text, 'BLACK', '', true); }
+
+  // 1rem is a hundredth of the slide's width, whatever the tablet's shape.
+  function size() { document.documentElement.style.fontSize = Math.min(innerWidth, innerHeight * 16 / 9) / 100 + 'px'; draw(); }
+  function paint(text, tier, day, plain) {
+    var s = $('s').style, white = tier === 'WHITE';
+    s.setProperty('--bg', white ? '#fff' : tier === 'BLUE' ? '#00f' : '#000');
+    s.setProperty('--fg', white ? '#000' : '#fff');
+    var lines = text.split('\n').filter(function (l) { return l.trim(); }), t = $('t'), x = $('x');
+    x.textContent = lines.join('\n');
+    // As big as fits, up to the size the slides use for that many lines.
+    var max = plain ? 5 : lines.length <= 1 ? 14 : lines.length === 2 ? 11 : lines.length === 3 ? 9 : 7;
+    t.style.fontSize = max + 'rem';
+    var k = Math.min(1, t.clientWidth / x.offsetWidth, t.clientHeight / x.offsetHeight);
+    if (k < 1) t.style.fontSize = max * k * .98 + 'rem';
+    $('d').hidden = !day; $('d').textContent = BADGE[day] || '';
+    $('f').hidden = plain || tier === 'BLACK'; $('f').textContent = side === 'A' ? 'RIGHT FOOT' : 'LEFT FOOT';
+  }
+
+  function draw() {
+    if (!/^[1-8][AB]$/.test(id)) return say('Add the screen to the address\nlike ?s=1A');
+    if (!now || !now.combos) return say('Screen ' + id + ' is ready\nActivate it in the coach app');
+    var day = today();
+    if (START[day] == null) return say('GAUNTLET');
+    var set = now.combos.slice(START[day], START[day] + 3).map(function (text, n) { return { text: text, tier: id[0] === '2' ? 'BLUE' : TIERS[n], n: n }; })
+      .filter(function (c) { return c.text && (only < 0 || c.n === only); });
+    // Tower 2 has the same text at every level, so there's nothing to turn through.
+    set = set.filter(function (c, n) { return !n || c.text !== set[0].text || c.tier !== set[0].tier; });
+    if (!set.length) return say('Nothing for ' + day);
+    i = (i % set.length + set.length) % set.length;
+    paint(set[i].text, set[i].tier, day);
+  }
+  function move(n) { i += n; draw(); clearInterval(timer); if (secs) timer = setInterval(function () { i++; draw(); }, secs * 1000); }
+
+  function check() {
+    fetch('/api/screen/' + id, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d) return;
+      if (!now || d.at !== now.at) {
+        now = { at: d.at, combos: d.combos }; i = 0;
+        try { localStorage.setItem(KEY, JSON.stringify(now)); } catch (e) {}
+        move(0);
+      }
+      // A newer version of this page is live. At most one reload in 10 minutes.
+      if (!check.page) check.page = d.page;
+      else if (d.page !== check.page && performance.now() > 6e5) location.reload();
+    }).catch(function () {});   // offline: keep showing what we have
+  }
+
+  function awake() { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').catch(function () {}); }
+  document.addEventListener('visibilitychange', awake); awake();
+  addEventListener('resize', size);
+  var root = document.documentElement, full = root.requestFullscreen || root.webkitRequestFullscreen;
+  function fullScreen() {
+    if (!full || navigator.standalone || document.fullscreenElement || document.webkitFullscreenElement ||
+      matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches) return false;
+    var p = full.call(root); if (p && p.catch) p.catch(function () { full = null; });
+    return true;
+  }
+  addEventListener('click', function (e) { awake(); if (!fullScreen()) move(e.clientX < innerWidth / 3 ? -1 : 1); });
+  addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') move(1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') move(-1);
+    else if (/^f$/i.test(e.key)) fullScreen();
+  });
+  size(); move(0);
+  if (/^[1-8][AB]$/.test(id)) { check(); setInterval(check, 10000); }
+})();
+</script>
+</body>
+</html>
