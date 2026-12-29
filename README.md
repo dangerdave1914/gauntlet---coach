@@ -94,7 +94,8 @@ tablet plays its own page instead, `/screen.html?s=1A` to `?s=8B`. It shows the
 day's combos in the same layout as last activated, checks every 10 seconds, and
 keeps showing what it has if the wifi drops. The first tap goes
 full screen. It stays on one level until someone taps White, Blue or Black, or
-anywhere else for the next level. `&secs=15` turns through them by itself and
+anywhere else for the next level. The day changes by itself at midnight; tapping
+the day letter looks ahead, then it returns to today after 5 minutes. `&secs=15` turns through them by itself and
 `&tier=BLUE` holds one level. The pages need no sign-in and show only combos.
 
 An Advanced week with a restore time also activates the regular day on every
