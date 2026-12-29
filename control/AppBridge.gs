@@ -20,7 +20,7 @@
  * → Version: New version → Deploy. Otherwise the app keeps running the old code.
  */
 
-var APP_BUILD = "app-1";
+var APP_BUILD = "app-2";
 
 function doGet() {
   return ContentService.createTextOutput("gauntlet curriculum bridge ok — " + APP_BUILD);
@@ -43,6 +43,9 @@ function doPost(e) {
       case "pushCell":      return appJson_(appPushCell_(body));
       case "load":          return appJson_(appLocked_(function() { return appLoad_(body); }));
       case "archive":       return appJson_(appLocked_(function() { return appArchive_(body); }));
+      case "active":        return appJson_({ screens: appActive_() });
+      case "screens":       return appJson_({ screens: appScreens_() });
+      case "activate":      return appJson_(appLocked_(function() { return appActivate_(body.screens, null, body.who); }));
       case "cancelRestore": return appJson_(appCancelRestore_());
       default:              return appJson_({ error: "unknown_action" });
     }
@@ -175,7 +178,7 @@ function appPush_(body) {
   var stats = pushDays(source, [day]);
   appTagLog_(body.who);
   var hours = Number(body.restoreHours);
-  if (source === "ADVANCED" && hours > 0 && hours <= 12) scheduleAutoRestore_(day, hours);
+  if (source === "ADVANCED" && hours > 0 && hours <= 12) appScheduleRestore_(day, hours);
   return { updated: stats.updated, skipped: stats.skipped, errors: stats.errors };
 }
 
@@ -184,7 +187,7 @@ function appPushCell_(body) {
   var day = appDay_(body.day), t = Number(body.tower), tier = String(body.tier);
   var raw = JSON.parse(PropertiesService.getScriptProperties().getProperty("LIVE_" + day) || "null");
   if (raw && raw.source === "ADVANCED")
-    throw new Error(day + " is showing an Advanced week. Push all of " + day + " to go back to the schedule first.");
+    throw new Error(day + " is showing an Advanced week. Sync all of " + day + " to go back to the schedule first.");
 
   return appLocked_(function() {
     var src   = SOURCES.STANDARD;
@@ -227,12 +230,93 @@ function appTagLog_(who) {
   } catch (e) { Logger.log("Log tag failed: " + e.message); }
 }
 
+/** The controller's auto-restore updates the slides. The gym's screens show what
+ *  was last activated, so a restore started from the app activates that day too. */
+function appScheduleRestore_(day, hours) {
+  scheduleAutoRestore_(day, hours);
+  deleteTriggersFor_("autoRestoreStandard");
+  deleteTriggersFor_("appAutoRestore");
+  ScriptApp.newTrigger("appAutoRestore").timeBased().after(Math.round(hours * 3600 * 1000)).create();
+}
+
+function appAutoRestore() {
+  var day = PropertiesService.getScriptProperties().getProperty("RESTORE_DAY");
+  deleteTriggersFor_("appAutoRestore");
+  if (!day) return;
+  autoRestoreStandard();
+  appLocked_(function() { return appActivate_(null, [day], "auto-restore"); });
+}
+
 function appCancelRestore_() {
   deleteTriggersFor_("autoRestoreStandard");
+  deleteTriggersFor_("appAutoRestore");
   var props = PropertiesService.getScriptProperties();
   props.deleteProperty("RESTORE_DAY");
   props.deleteProperty("RESTORE_AT");
   return { ok: true };
+}
+
+
+// ── Activating: what the tower screens show ────────────────────
+//
+// A sync changes the Slides files. A screen playing the app's /screen page keeps
+// showing what was last ACTIVATED, a copy of the file's 18 slides taken at that
+// moment and kept in Script Properties as ACTIVE_1A … ACTIVE_8B.
+
+function appActive_() {
+  var all = PropertiesService.getScriptProperties().getProperties(), out = {};
+  Object.keys(all).forEach(function(k) {
+    if (k.indexOf("ACTIVE_") === 0) out[k.slice(7)] = JSON.parse(all[k]);
+  });
+  return out;
+}
+
+/** Every screen, when it was activated, and whether its file changed since. */
+function appScreens_() {
+  var ids = getTowerSlideIDs(), active = appActive_();
+  return Object.keys(ids).sort().map(function(key) {
+    var name = key.replace("Tower ", ""), a = active[name], out = { screen: name, at: a ? a.at : null, by: a ? a.by : "" };
+    try {
+      var file = DriveApp.getFileById(ids[key]).getLastUpdated().getTime();
+      out.waiting = !a || file > a.file;
+    }
+    catch (e) { out.error = e.message; }
+    return out;
+  });
+}
+
+/** Activates the named screens (all of them if none are named). With `days`,
+ *  only those days change and the rest stay as they were activated. */
+function appActivate_(screens, days, who) {
+  var ids = getTowerSlideIDs(), props = PropertiesService.getScriptProperties(), active = appActive_();
+  var names = screens && screens.length ? screens : Object.keys(ids).sort().map(function(k) { return k.replace("Tower ", ""); });
+  var done = [], errors = [];
+  names.forEach(function(name) {
+    var id = ids["Tower " + name];
+    if (!id) { errors.push(name + ": no such screen"); return; }
+    try {
+      // Before reading, so an edit made while we read still counts as waiting.
+      var file = DriveApp.getFileById(id).getLastUpdated().getTime();
+      var slides = SlidesApp.openById(id).getSlides(), old = active[name], combos = [];
+      for (var i = 0; i < 18; i++) {
+        var keep = days && old && !days.some(function(d) { return i >= DAY_SLIDE_START[d] && i < DAY_SLIDE_START[d] + 3; });
+        combos.push(keep ? old.combos[i] : slides[i] ? appSlideText_(slides[i]) : "");
+      }
+      props.setProperty("ACTIVE_" + name, JSON.stringify({
+        at: new Date().toISOString(), by: String(who || "").slice(0, 80), file: days && old ? old.file : file, combos: combos }));
+      done.push(name);
+    } catch (e) { errors.push(name + ": " + e.message); }
+  });
+  return { activated: done, errors: errors };
+}
+
+/** The combo on a slide: its text without the day and foot badges. */
+function appSlideText_(slide) {
+  var badges = ["RIGHT FOOT", "LEFT FOOT", "SS"].concat(DAYS.map(function(d) { return DAY_BADGES[d]; }));
+  return slide.getPageElements().filter(function(el) {
+    return el.getPageElementType() === SlidesApp.PageElementType.SHAPE;
+  }).map(function(el) { return el.asShape().getText().asString().trim(); })
+    .filter(function(t) { return t && badges.indexOf(t) === -1; }).join("\n");
 }
 
 
