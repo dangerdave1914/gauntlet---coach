@@ -92,8 +92,9 @@ screen: one from the **Screens** tab, both of a tower's after an edit, or all of
 them. A running Google slideshow can't be refreshed from outside, so each tower
 tablet plays its own page instead, `/screen.html?s=1A` to `?s=8B`. It shows the
 day's combos in the same layout as last activated, checks every 10 seconds, and
-keeps showing what it has if the wifi drops. Tap once for full screen, then tap
-to move on. `&secs=15` sets the seconds per combo (default 10, 0 = by hand) and
+keeps showing what it has if the wifi drops. The first tap goes
+full screen. It stays on one level until someone taps White, Blue or Black, or
+anywhere else for the next level. `&secs=15` turns through them by itself and
 `&tier=BLUE` holds one level. The pages need no sign-in and show only combos.
 
 An Advanced week with a restore time also activates the regular day on every

@@ -10,10 +10,11 @@
      Shows today's White, Blue and Black combos as last activated in the coach
      app, laid out like the Google Slides, and switches by itself when that
      screen is activated again. Never blanks on a dropped connection.
-       &secs=15     seconds on each combo (default 10; 0 = change by hand)
+       &secs=15     turn through the levels by itself, 15 seconds on each
        &tier=BLUE   stay on one level
-     The first tap goes full screen; after that a tap (or the arrow keys) moves
-     between combos. -->
+     It stays on one level until someone taps: a level's button goes to that
+     level, anywhere else (or the arrow keys) to the next. The first tap also
+     goes full screen. -->
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;cursor:none}
   #s{position:fixed;top:0;right:0;bottom:0;left:0;margin:auto;width:100rem;height:56.25rem;
@@ -22,20 +23,24 @@
   .b{position:absolute;display:flex;align-items:center;justify-content:center;border:.25rem solid var(--fg)}
   #d{right:1.2%;top:1.2%;width:4%;height:9%;font-size:2rem}
   #f{right:1.1%;bottom:2.7%;width:17.6%;height:9%;font-size:1.7rem;font-weight:normal}
+  #l{position:absolute;left:1.1%;bottom:2.7%;height:9%;display:flex}
+  #l button{width:11rem;margin-right:1rem;border:.25rem solid #888;font:bold 1.7rem Arial,Helvetica,sans-serif;opacity:.55}
+  #l button[aria-pressed=true]{border-color:#ffb300;opacity:1}
   [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<div id="s"><div id="t"><span id="x"></span></div><div class="b" id="d"></div><div class="b" id="f"></div></div>
+<div id="s"><div id="t"><span id="x"></span></div><div class="b" id="d"></div><div class="b" id="f"></div>
+  <div id="l" hidden><button data-n="0" style="background:#fff;color:#000">WHITE</button><button data-n="1" style="background:#00f;color:#fff">BLUE</button><button data-n="2" style="background:#000;color:#fff">BLACK</button></div></div>
 <script>
 (function () {
   var q = new URLSearchParams(location.search);
   var id = String(q.get('s') || '').toUpperCase(), side = id.slice(-1);
-  var secs = q.has('secs') ? Math.max(0, Number(q.get('secs')) || 0) : 10;
+  var secs = q.has('secs') ? Math.max(0, Number(q.get('secs')) || 0) : 0;
   var TIERS = ['WHITE', 'BLUE', 'BLACK'], only = TIERS.indexOf(String(q.get('tier') || '').toUpperCase());
   var START = { Tuesday: 0, Wednesday: 3, Thursday: 6, Friday: 9, Saturday: 12, Monday: 15 };   // slide order in the tower files
   var BADGE = { Monday: 'M', Tuesday: 'T', Wednesday: 'W', Thursday: 'TH', Friday: 'F', Saturday: 'S' };
-  var KEY = 'gauntlet-screen-' + id, now = null, i = 0, timer, $ = function (x) { return document.getElementById(x); };
+  var KEY = 'gauntlet-screen-' + id, now = null, i = 0, set = [], shown = '', timer, $ = function (x) { return document.getElementById(x); };
   try { now = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 
   function today() { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long' }).format(new Date()); }
@@ -59,17 +64,24 @@
   }
 
   function draw() {
+    set = []; $('l').hidden = true;
     if (!/^[1-8][AB]$/.test(id)) return say('Add the screen to the address\nlike ?s=1A');
     if (!now || !now.combos) return say('Screen ' + id + ' is ready\nActivate it in the coach app');
     var day = today();
+    if (day !== shown) { shown = day; i = 0; }
     if (START[day] == null) return say('GAUNTLET');
-    var set = now.combos.slice(START[day], START[day] + 3).map(function (text, n) { return { text: text, tier: id[0] === '2' ? 'BLUE' : TIERS[n], n: n }; })
+    set = now.combos.slice(START[day], START[day] + 3).map(function (text, n) { return { text: text, tier: id[0] === '2' ? 'BLUE' : TIERS[n], n: n }; })
       .filter(function (c) { return c.text && (only < 0 || c.n === only); });
     // Tower 2 has the same text at every level, so there's nothing to turn through.
     set = set.filter(function (c, n) { return !n || c.text !== set[0].text || c.tier !== set[0].tier; });
     if (!set.length) return say('Nothing for ' + day);
     i = (i % set.length + set.length) % set.length;
     paint(set[i].text, set[i].tier, day);
+    $('l').hidden = set.length < 2;
+    [].forEach.call($('l').children, function (b) {
+      b.hidden = !set.some(function (c) { return c.n === +b.dataset.n; });
+      b.setAttribute('aria-pressed', set[i].n === +b.dataset.n);
+    });
   }
   function move(n) { i += n; draw(); clearInterval(timer); if (secs) timer = setInterval(function () { i++; draw(); }, secs * 1000); }
 
@@ -77,7 +89,7 @@
     fetch('/api/screen/' + id, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
       if (!d) return;
       if (!now || d.at !== now.at) {
-        now = { at: d.at, combos: d.combos }; i = 0;
+        now = { at: d.at, combos: d.combos };   // stays on the level being used
         try { localStorage.setItem(KEY, JSON.stringify(now)); } catch (e) {}
         move(0);
       }
@@ -97,13 +109,18 @@
     var p = full.call(root); if (p && p.catch) p.catch(function () { full = null; });
     return true;
   }
-  addEventListener('click', function (e) { awake(); if (!fullScreen()) move(e.clientX < innerWidth / 3 ? -1 : 1); });
+  addEventListener('click', function (e) { awake();
+    var went = fullScreen(), n = e.target.dataset && e.target.dataset.n;
+    if (n != null) { set.forEach(function (c, k) { if (c.n === +n) i = k; }); move(0); }
+    else if (!went) move(1);
+  });
   addEventListener('keydown', function (e) {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') move(1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') move(-1);
     else if (/^f$/i.test(e.key)) fullScreen();
   });
   size(); move(0);
+  setInterval(function () { if (today() !== shown) draw(); }, 30000);   // a new day
   if (/^[1-8][AB]$/.test(id)) { check(); setInterval(check, 10000); }
 })();
 </script>
