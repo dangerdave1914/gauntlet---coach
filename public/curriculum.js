@@ -145,7 +145,7 @@
         const p = await api('/cell/push', { tower: c.tower, tier: c.tier, day: c.day });
         cu.msg = p.errors.length ? { bad: true, text: `${name} saved. ${p.updated} slides updated. Not updated: ${p.errors.join(' · ')}` }
           : { text: `${name} saved and synced. Activate it when you want it showing.` };
-        if (p.updated) cu.msg.activate = c.tower === 2 ? [c.tier === 'WHITE' ? '2A' : '2B'] : [`${c.tower}A`, `${c.tower}B`];
+        cu.msg.activate = c.tower === 2 ? [c.tier === 'WHITE' ? '2A' : '2B'] : [`${c.tower}A`, `${c.tower}B`];
       } catch (e) { throw new Error(`${name} is saved, but the slides weren't updated: ${e.message}`); }
     });
   }

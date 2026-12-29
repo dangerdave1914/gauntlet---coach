@@ -98,6 +98,9 @@ anywhere else for the next level. The day changes by itself at midnight; tapping
 the day letter looks ahead, then it returns to today after 5 minutes. `&secs=15` turns through them by itself and
 `&tier=BLUE` holds one level. The pages need no sign-in and show only combos.
 
+If the script's account can't open a tower's Slides file, that screen is
+activated straight from the schedule instead, so the file isn't needed.
+
 An Advanced week with a restore time also activates the regular day on every
 screen when it comes back. After changing `AppBridge.gs`, paste it into the
 script and deploy a **new version**, or the app keeps talking to the old one.

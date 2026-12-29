@@ -20,7 +20,7 @@
  * → Version: New version → Deploy. Otherwise the app keeps running the old code.
  */
 
-var APP_BUILD = "app-2";
+var APP_BUILD = "app-3";
 
 function doGet() {
   return ContentService.createTextOutput("gauntlet curriculum bridge ok — " + APP_BUILD);
@@ -262,6 +262,9 @@ function appCancelRestore_() {
 // A sync changes the Slides files. A screen playing the app's /screen page keeps
 // showing what was last ACTIVATED, a copy of the file's 18 slides taken at that
 // moment and kept in Script Properties as ACTIVE_1A … ACTIVE_8B.
+//
+// A screen whose file this account can't open (deleted, or not shared with it)
+// gets its combos straight from the schedule instead, worded the same way.
 
 function appActive_() {
   var all = PropertiesService.getScriptProperties().getProperties(), out = {};
@@ -273,14 +276,17 @@ function appActive_() {
 
 /** Every screen, when it was activated, and whether its file changed since. */
 function appScreens_() {
-  var ids = getTowerSlideIDs(), active = appActive_();
+  var ids = getTowerSlideIDs(), active = appActive_(), cache = {};
   return Object.keys(ids).sort().map(function(key) {
     var name = key.replace("Tower ", ""), a = active[name], out = { screen: name, at: a ? a.at : null, by: a ? a.by : "" };
     try {
       var file = DriveApp.getFileById(ids[key]).getLastUpdated().getTime();
       out.waiting = !a || file > a.file;
     }
-    catch (e) { out.error = e.message; }
+    catch (e) {
+      if (!appNoFile_(e)) out.error = e.message;
+      else out.waiting = !a || JSON.stringify(appFromSchedule_(name, cache)) !== JSON.stringify(a.combos);
+    }
     return out;
   });
 }
@@ -290,17 +296,24 @@ function appScreens_() {
 function appActivate_(screens, days, who) {
   var ids = getTowerSlideIDs(), props = PropertiesService.getScriptProperties(), active = appActive_();
   var names = screens && screens.length ? screens : Object.keys(ids).sort().map(function(k) { return k.replace("Tower ", ""); });
-  var done = [], errors = [];
+  var done = [], errors = [], cache = {};
   names.forEach(function(name) {
     var id = ids["Tower " + name];
     if (!id) { errors.push(name + ": no such screen"); return; }
     try {
-      // Before reading, so an edit made while we read still counts as waiting.
-      var file = DriveApp.getFileById(id).getLastUpdated().getTime();
-      var slides = SlidesApp.openById(id).getSlides(), old = active[name], combos = [];
+      var old = active[name], combos = [], file = 0, now;
+      try {
+        // Before reading, so an edit made while we read still counts as waiting.
+        file = DriveApp.getFileById(id).getLastUpdated().getTime();
+        now = SlidesApp.openById(id).getSlides();
+      } catch (e) {
+        if (!appNoFile_(e)) throw e;
+        file = 0;
+        now = appFromSchedule_(name, cache);
+      }
       for (var i = 0; i < 18; i++) {
         var keep = days && old && !days.some(function(d) { return i >= DAY_SLIDE_START[d] && i < DAY_SLIDE_START[d] + 3; });
-        combos.push(keep ? old.combos[i] : slides[i] ? appSlideText_(slides[i]) : "");
+        combos.push(keep ? old.combos[i] : !now[i] ? "" : typeof now[i] === "string" ? now[i] : appSlideText_(now[i]));
       }
       props.setProperty("ACTIVE_" + name, JSON.stringify({
         at: new Date().toISOString(), by: String(who || "").slice(0, 80), file: days && old ? old.file : file, combos: combos }));
@@ -308,6 +321,27 @@ function appActivate_(screens, days, who) {
     } catch (e) { errors.push(name + ": " + e.message); }
   });
   return { activated: done, errors: errors };
+}
+
+/** Missing or not shared, as opposed to Google having a bad moment. */
+function appNoFile_(e) {
+  return /no item with the given id|not found|not allowed|permission/i.test(e.message);
+}
+
+/** A screen's 18 combos from what each day was last synced from. */
+function appFromSchedule_(name, cache) {
+  var key = "Tower " + name, isCond = CONDITIONING_TOWERS.indexOf(key) !== -1, out = [];
+  DAYS.forEach(function(day) {
+    var live = JSON.parse(PropertiesService.getScriptProperties().getProperty("LIVE_" + day) || "null");
+    var source = live && live.source === "ADVANCED" ? "ADVANCED" : "STANDARD", src = SOURCES[source];
+    var sched = cache[source] = cache[source] || getSchedule_(source);
+    TIER_ORDER.forEach(function(tier, i) {
+      var raw = cell_(sched[name.charAt(0)] || {}, isCond && src.tower2Sides ? TOWER2_SIDE_ROWS[name.slice(-1)] : tier, day);
+      out[DAY_SLIDE_START[day] + i] = raw ? prepareText_(raw, key, isCond, src)
+        .split("\n").filter(function(l) { return l.trim() !== ""; }).join("\n").trim() : "";
+    });
+  });
+  return out;
 }
 
 /** The combo on a slide: its text without the day and foot badges. */
