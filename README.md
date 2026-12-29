@@ -74,6 +74,9 @@ spreadsheet's Screen Controller from the app:
 
 - **Schedule**: the Master Schedule, every tier. Tap a combo to edit it, then
   save, or save and sync just that combo's slides. Sync a day or the week.
+  Tower 2 is two workouts instead, **2A** and **2B**: free text, edited, synced and
+  activated one side at a time. They live in Tower 2's WHITE and BLUE rows. Its
+  BLACK row isn't shown on a screen or in the app.
 - **Rotations**: the weeks saved on V2 Curriculum. Load one into the Master
   Schedule. The app warns first if the schedule has edits that aren't saved.
 - **Advanced**: sync an Advanced Curriculum week, with the regular schedule
