@@ -503,8 +503,11 @@ async function loadCurriculum() {
     const name = cell(row, 0);
     if (name) current = name;
     const tier = cell(row, 1).toUpperCase();
-    if (!current || !/^(BLUE|BLACK)$/.test(tier)) continue; // WHITE is handled elsewhere — never parsed here.
-    towers[current] = towers[current] || { tower: current, BLUE: {}, BLACK: {} };
+    // WHITE is handled elsewhere, never parsed here. Except on Tower 2, where it
+    // isn't a level: the WHITE row is the 2A side's workout and BLUE is 2B's.
+    const two = /^tower\s*2$/i.test(current || '');
+    if (!current || !(/^(BLUE|BLACK)$/.test(tier) || (two && tier === 'WHITE'))) continue;
+    towers[current] = towers[current] || { tower: current, BLUE: {}, BLACK: {}, ...(two && { WHITE: {} }) };
     for (let d = 0; d <= 6; d++) {   // Sunday included whenever the sheet has a Sunday column
       const col = header.findIndex(h => h.toLowerCase() === DAYS[d].toLowerCase());
       if (col < 0) continue;
@@ -571,6 +574,8 @@ function tokenize(combo, notation) {
       return out;
     }));
 }
+
+const workoutLines = s => String(s || '').split(' • ').join('\n').split(' -> ').join('\n→ ');
 
 /* -------------------------------------------------- app settings (Key/Value) */
 
@@ -1040,6 +1045,8 @@ app.get('/api/day', async (req, res) => {
         tower: t.tower,
         BLUE: tokenize(t.BLUE[day], cache.notation),
         BLACK: tokenize(t.BLACK[day], cache.notation),
+        // Tower 2: a workout for each side, broken into lines like its screens.
+        ...(t.WHITE && { A: tokenize(workoutLines(t.WHITE[day]), cache.notation), B: tokenize(workoutLines(t.BLUE[day]), cache.notation) }),
       })),
       programming: {
         month: prog.month,

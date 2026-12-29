@@ -1380,17 +1380,25 @@ async function load() {
  */
 const RING_SPAN = 315;
 const towerNum = (t, i) => { const m = String(t.tower || '').match(/\d+/); return m ? Number(m[0]) : i + 1; };
-const hasCombo = t => !!t && (t[state.tier] || []).some(l => l.length);
+/* Tower 2 is two workout stations, not levels: there the two tabs pick 2A or 2B. */
+const linesOf = t => t.A ? t[state.tier === 'BLACK' ? 'B' : 'A'] : t[state.tier] || [];
+const curTower = () => state.data && state.data.towers.find((t, i) => towerNum(t, i) === state.tower);
+const sided = () => !!(curTower() || {}).A;
+const isBlack = () => state.tier === 'BLACK' && !sided();
+const hasCombo = t => !!t && linesOf(t).some(l => l.length);
 
 function renderTowers() {
   const d = state.data; if (!d) return;
   const box = $('#towers');
-  box.className = state.tier === 'BLACK' ? 'tier-black' : 'tier-blue';
   const towers = d.towers.map((t, i) => ({ ...t, num: towerNum(t, i) }));
   if (!towers.length) { box.innerHTML = '<p class="empty">No towers in the curriculum sheet.</p>'; return; }
   const N = Math.max(8, ...towers.map(t => t.num));
   if (!towers.some(t => t.num === state.tower))
     state.tower = (towers.find(hasCombo) || towers[0]).num;
+  box.className = isBlack() ? 'tier-black' : 'tier-blue';
+  $('#t-blue').textContent = sided() ? '2A' : 'Blue';
+  $('#t-black').textContent = sided() ? '2B' : 'Black';
+  $('#t-black').classList.toggle('black', !sided());
 
   const nodes = [];
   for (let n = 1; n <= N; n++) {
@@ -1402,7 +1410,7 @@ function renderTowers() {
   }
 
   const cur = towers.find(t => t.num === state.tower);
-  const lines = cur[state.tier] || [];
+  const lines = linesOf(cur);
   const body = lines.some(l => l.length)
     ? `<div class="combo">${lines.map(line => line.map(tok =>
         `<button class="tok ${tok.meaning ? 'known' : ''}"${tok.meaning ? ` data-gloss="${esc(tok.meaning)}"` : ''}>${esc(tok.text)}</button>`
@@ -1470,12 +1478,12 @@ function openBig() {
   const d = state.data; if (!d) return;
   const towers = d.towers.map((t, i) => ({ ...t, num: towerNum(t, i) }));
   const cur = towers.find(t => t.num === state.tower); if (!cur) return;
-  const lines = cur[state.tier] || [];
+  const lines = linesOf(cur);
   stopClip(true);
   loadSeq(lines);
   const big = $('#big');
-  big.className = state.tier === 'BLACK' ? 'tier-black' : 'tier-blue';
-  $('#big-label').innerHTML = `Tower <b>${state.tower}</b> · ${state.tier === 'BLUE' ? 'Blue' : 'Black'}`;
+  big.className = isBlack() ? 'tier-black' : 'tier-blue';
+  $('#big-label').innerHTML = sided() ? `Tower <b>2${state.tier === 'BLACK' ? 'B' : 'A'}</b> · Workout` : `Tower <b>${state.tower}</b> · ${isBlack() ? 'Black' : 'Blue'}`;
   $('#big-stage').innerHTML = lines.some(l => l.length)
     ? (() => { let k = 0; return `<div class="combo">${lines.map(line => line.map(tok => {
         const i = k++, g = player.seq[player.tok[i]], has = !!(g && g.clip);
@@ -1561,7 +1569,7 @@ async function buildReel() {
   const slugs = [...new Set(reel.map(r => r.slug))];
   await Promise.all(slugs.map(x => sprite(x)).concat(MAN.lines ? slugs.map(x => sprite(x, '.l')) : []));
 }
-function tierInk() { return state.tier === 'BLACK' ? '#05070B' : (getComputedStyle(document.documentElement).getPropertyValue('--blue').trim() || '#1F6FEB'); }
+function tierInk() { return isBlack() ? '#05070B' : (getComputedStyle(document.documentElement).getPropertyValue('--blue').trim() || '#1F6FEB'); }
 const ink = document.createElement('canvas');          // scratch canvas for colouring a layer
 function layer(cx, im, fr, color) {
   const m = MAN, W = cx.canvas.width, H = cx.canvas.height;
@@ -1575,7 +1583,7 @@ function layer(cx, im, fr, color) {
   ic.globalCompositeOperation = 'source-in'; ic.fillStyle = color; ic.fillRect(0, 0, W, H);
   cx.drawImage(ink, 0, 0);
 }
-function lineInk() { return state.tier === 'BLACK' ? '#FFFFFF' : '#0A1A33'; }
+function lineInk() { return isBlack() ? '#FFFFFF' : '#0A1A33'; }
 async function draw(fr) {
   const cv = $('#big-cv'), cx = cv.getContext('2d'), m = MAN; if (!fr || !m) return;
   const [im, ln] = await Promise.all([sprite(fr.slug), m.lines ? sprite(fr.slug, '.l') : null]);
@@ -4564,6 +4572,6 @@ if ('serviceWorker' in navigator) {
 })();
 $('#btn-curriculum').onclick = () => openCurriculum();
 </script>
-<script src="/curriculum.js?v=3"></script>
+<script src="/curriculum.js?v=4"></script>
 </body>
 </html>

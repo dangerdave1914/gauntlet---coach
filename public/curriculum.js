@@ -4,6 +4,10 @@
 (() => {
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const TIERS = ['WHITE', 'BLUE', 'BLACK'];
+  /* On the regular schedule Tower 2 is two stations with a workout each, kept in
+   * its WHITE and BLUE rows. (Advanced weeks use its rows as levels.) */
+  const SIDES = { WHITE: '2A', BLUE: '2B' };
+  const workout = s => s.replace(/\\n/g, '\n').split(' • ').join('\n').split(' -> ').join('\n→ ');   // the lines the screen breaks it into
   const cu = { data: null, gate: null, err: null, view: 'live', day: 'Monday', week: null, edit: null, busy: '', msg: null, seq: 0, screens: null };
   const today = () => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'long' }).format(new Date());
   const box = document.createElement('div');
@@ -132,9 +136,9 @@
   function saveCell(andPush) {
     const c = cu.edit, text = $('#cu-text').value.trim();
     c.draft = text;
-    if (!text) { c.err = 'A combo can\'t be blank: the screen would keep showing the old one.'; return render(); }
+    if (!text) { c.err = c.tower === 2 ? 'A workout can\'t be blank: the screen would keep showing the old one.' : 'A combo can\'t be blank: the screen would keep showing the old one.'; return render(); }
     run('Saving…', async () => {
-      const name = `Tower ${c.tower} ${c.tier}, ${c.day}`;
+      const name = c.tower === 2 ? `Tower ${SIDES[c.tier]} workout, ${c.day}` : `Tower ${c.tower} ${c.tier}, ${c.day}`;
       const r = await api('/cell', { tower: c.tower, tier: c.tier, day: c.day, text, was: c.was });
       cu.edit = null;
       if (!andPush || (r.issues.length && !confirm(`Saved, but it breaks a rule. Sync anyway?\n\n${list(r.issues)}`))) {
@@ -143,9 +147,12 @@
       step('Updating the slides…');
       try {
         const p = await api('/cell/push', { tower: c.tower, tier: c.tier, day: c.day });
-        cu.msg = p.errors.length ? { bad: true, text: `${name} saved. ${p.updated} slides updated. Not updated: ${p.errors.join(' · ')}` }
+        // Tower screens still get these from the schedule, so it isn't a failure.
+        const noFile = p.errors.length > 0 && p.errors.every(e => /no item with the given id|not found|not allowed|permission/i.test(e));
+        cu.msg = noFile ? { text: `${name} saved. Its Google Slides file can't be opened, so only the tower screen's own link will show it. Activate it when you want it showing.` }
+          : p.errors.length ? { bad: true, text: `${name} saved. ${p.updated} slides updated. Not updated: ${p.errors.join(' · ')}` }
           : { text: `${name} saved and synced. Activate it when you want it showing.` };
-        cu.msg.activate = c.tower === 2 ? [c.tier === 'WHITE' ? '2A' : '2B'] : [`${c.tower}A`, `${c.tower}B`];
+        cu.msg.activate = c.tower === 2 ? [SIDES[c.tier]] : [`${c.tower}A`, `${c.tower}B`];
       } catch (e) { throw new Error(`${name} is saved, but the slides weren't updated: ${e.message}`); }
     });
   }
@@ -181,13 +188,19 @@
       <button class="cu-btn" data-cu="act" data-s="${esc(x.screen)}" ${x.error ? 'disabled' : ''} aria-label="Activate Tower ${esc(x.screen)}">Activate</button></div>`).join('')}`;
   }
 
-  const onScreen = (tower, tier) => !(tower === 2 && tier === 'BLACK');
   const liveOn = d => { const l = cu.data.live[d]; return !l ? 'Not known' : l.source === 'ADVANCED' ? 'Advanced' : 'Schedule'; };
 
-  function gridHtml(schedule, editable) {
-    return Array.from({ length: 8 }, (_, i) => i + 1).map(t => `<div class="cu-tower"><h3>Tower ${t}</h3>${TIERS.map(tier => {
-      const text = ((schedule[t] || {})[tier] || {})[cu.day] || '';
-      const inner = `<span class="cu-tier">${tier}${t === 2 ? (tier === 'WHITE' ? ' · 2A' : tier === 'BLUE' ? ' · 2B' : ' · not on screen') : ''}</span>
+  function gridHtml(schedule, editable, levels) {
+    const at = (t, tier) => ((schedule[t] || {})[tier] || {})[cu.day] || '';
+    const sides = () => Object.entries(SIDES).map(([tier, s]) => {
+      const inner = `<span class="cu-combo">${esc(workout(at(2, tier))) || '<i>Blank</i>'}</span>`;
+      return `<div class="cu-tower"><h3>Tower ${s} · Workout</h3>${editable
+        ? `<button class="cu-cell BLUE" data-cu="edit" data-t="2" data-tier="${tier}" aria-label="Edit Tower ${s} workout">${inner}</button>`
+        : `<div class="cu-cell BLUE">${inner}</div>`}</div>`;
+    }).join('');
+    return Array.from({ length: 8 }, (_, i) => i + 1).map(t => t === 2 && !levels ? sides() : `<div class="cu-tower"><h3>Tower ${t}</h3>${TIERS.map(tier => {
+      const text = at(t, tier);
+      const inner = `<span class="cu-tier">${tier}</span>
         <span class="cu-combo">${esc(text.replace(/\\n/g, '\n')) || '<i>Blank</i>'}</span>`;
       return editable ? `<button class="cu-cell ${tier}" data-cu="edit" data-t="${t}" data-tier="${tier}" aria-label="Edit Tower ${t} ${tier}">${inner}</button>`
         : `<div class="cu-cell ${tier}">${inner}</div>`;
@@ -205,7 +218,7 @@
       ${dayChips()}
       <p class="cu-note">${cu.day} on the slides: <b>${liveOn(cu.day)}</b>${l ? ` ${l.week ? '(' + esc(l.week) + ') ' : ''}· last full sync ${esc(l.at)}` : ''}</p>
       ${issues.length ? `<details class="cu-issues"><summary>${issues.length} rule issue${issues.length > 1 ? 's' : ''} on ${cu.day}</summary>${issues.map(x => `<div>${esc(x)}</div>`).join('')}</details>` : ''}
-      <p class="cu-note">Tap a combo to edit it.</p>${gridHtml(d.schedule, true)}
+      <p class="cu-note">Tap a combo or workout to edit it.</p>${gridHtml(d.schedule, true)}
       <div class="cu-foot"><button class="cu-btn go" data-cu="push1">Sync ${cu.day}</button><button class="cu-btn" data-cu="pushall">Sync whole week</button></div>`;
   }
 
@@ -219,21 +232,20 @@
     const restore = adv && cu.day === today() ? `<label class="cu-note">Bring the regular schedule back <select id="cu-restore">
       <option value="0">when I sync it</option><option value="1">in 1 hour</option><option value="2" selected>in 2 hours</option><option value="3">in 3 hours</option></select></label>` : '';
     return `<button class="cu-btn" data-cu="weeks">‹ All weeks</button><div class="cu-card"><h2>${esc(w.theme)}</h2><p>Week ${w.num}</p></div>
-      ${w.schedule ? dayChips() + gridHtml(w.schedule, false) + `<div class="cu-foot">${restore}${adv
+      ${w.schedule ? dayChips() + gridHtml(w.schedule, false, adv) + `<div class="cu-foot">${restore}${adv
         ? `<button class="cu-btn go" data-cu="adv1">Sync ${cu.day}</button><button class="cu-btn" data-cu="advall">Sync whole week</button>`
         : '<button class="cu-btn go" data-cu="load">Load into Master Schedule</button>'}</div>` : loader('Loading week…')}`;
   }
 
   function editHtml() {
-    const c = cu.edit, screen = onScreen(c.tower, c.tier);
+    const c = cu.edit, side = c.tower === 2 && SIDES[c.tier];
     return `<button class="cu-btn" data-cu="back">‹ Back</button>
-      <div class="cu-card"><h2>Tower ${c.tower} · ${c.tier} · ${c.day}</h2>
-      <p>${!screen ? 'This line is the coach\'s reference. It isn\'t shown on a tower screen.'
-        : c.tower === 2 ? `Shows on the ${c.tier === 'WHITE' ? '2A' : '2B'} screen.`
+      <div class="cu-card"><h2>Tower ${side ? side + ' workout' : `${c.tower} · ${c.tier}`} · ${c.day}</h2>
+      <p>${side ? `Write this side's workout however you like. It only changes the ${side} screen.`
         : 'Write it for the A screen (right foot). The B screen is mirrored for you.'} Each line here is a line on the screen.</p>
-      <textarea id="cu-text" rows="5" maxlength="500" autocapitalize="characters" spellcheck="false" aria-label="Combo">${esc(c.draft)}</textarea>
+      <textarea id="cu-text" maxlength="500" ${side ? 'rows="9" autocapitalize="sentences" spellcheck="true" aria-label="Workout"' : 'rows="5" autocapitalize="characters" spellcheck="false" aria-label="Combo"'}>${esc(c.draft)}</textarea>
       <div class="err">${esc(c.err || '')}</div>
-      <div class="cu-foot">${screen ? '<button class="cu-btn go" data-cu="savepush">Save and sync</button>' : ''}<button class="cu-btn" data-cu="savecell">Save only</button></div></div>`;
+      <div class="cu-foot"><button class="cu-btn go" data-cu="savepush">Save and sync</button><button class="cu-btn" data-cu="savecell">Save only</button></div></div>`;
   }
 
   function gateHtml() {
@@ -298,7 +310,7 @@
       adv1: () => pushAdvanced([cu.day]), advall: () => pushAdvanced(DAYS),
       edit: () => {
         const tower = Number(b.dataset.t), tier = b.dataset.tier, was = ((cu.data.schedule[tower] || {})[tier] || {})[cu.day] || '';
-        cu.edit = { tower, tier, day: cu.day, was, draft: was.replace(/\\n/g, '\n') }; cu.msg = null; render();
+        cu.edit = { tower, tier, day: cu.day, was, draft: tower === 2 ? workout(was) : was.replace(/\\n/g, '\n') }; cu.msg = null; render();
       },
       back: () => { cu.edit = null; render(); },
       savecell: () => saveCell(false), savepush: () => saveCell(true),
