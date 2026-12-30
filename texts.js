@@ -78,19 +78,50 @@ const PRECEDENT_EDITED = Number(process.env.AGENT_PRECEDENT_EDITED) || 10;
 const PRECEDENT_ASIS = Number(process.env.AGENT_PRECEDENT_ASIS) || 5;
 
 /**
- * The next `n` days of classes for the texting agent, from Mariana Tek ONLY,
- * read fresh for every text. The desk makes holiday cancellations and coach
- * swaps in Mariana Tek, so a member gets what the desk published a minute ago.
- * No fallback to the standing schedule sheet: it still lists every regular
- * class on holidays. If Mariana Tek can't be read this returns '', and the
- * prompt tells the agent to give no times and flag a person.
+ * The next `n` days of classes for the texting agent, read fresh for every
+ * text from Mariana Tek's PUBLIC class list: exactly what a member sees and
+ * books in the Mariana Tek app. The admin feed the rest of the app uses still
+ * returned classes the desk had removed for New Year's (6 AM, noon), so it
+ * can't be what answers members. No fallback to the standing schedule sheet
+ * either. If the public list can't be read this returns '', and the prompt
+ * tells the agent to give no times and flag a person.
  */
 const GYM_TZ = 'America/Chicago';
+const MT_SUB = (process.env.MT_SUBDOMAIN || 'gauntletfitness').trim();
+const MT_LOC = (process.env.MT_LOCATION || '48717').trim();
+const clock12 = hm => { const [h, m] = hm.split(':').map(Number); return `${(h + 11) % 12 + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+
+/** date -> [{ time, endTime, name, instructors, cancelled }] from the public list. */
+async function publicClasses(min, max) {
+  const days = {};
+  let url = `https://${MT_SUB}.marianatek.com/api/customer/v1/classes?min_start_date=${min}&max_start_date=${max}&location=${MT_LOC}&page_size=100`;
+  for (let guard = 0; url && guard < 10; guard++) {
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error(`Mariana Tek public schedule answered ${r.status}`);
+    const d = await r.json();
+    for (const c of d.results || []) {
+      const date = c.start_date, start = String(c.start_time || '').slice(0, 5);
+      if (!date || !start || date < min || date > max) continue;
+      const len = Number((c.class_type || {}).duration) || 45;
+      const [h, m] = start.split(':').map(Number), endM = h * 60 + m + len;
+      (days[date] = days[date] || []).push({
+        mins: h * 60 + m, time: clock12(start),
+        endTime: clock12(`${Math.floor(endM / 60) % 24}:${endM % 60}`),
+        name: c.name || (c.class_type || {}).name || 'Class',
+        instructors: (c.instructors || []).map(i => i.name).filter(Boolean),
+        cancelled: c.is_cancelled === true || /cancel/i.test(String(c.status || '')),
+      });
+    }
+    url = d.next || null;
+  }
+  for (const list of Object.values(days)) list.sort((a, b) => a.mins - b.mins);
+  return days;
+}
+
 async function liveScheduleText(n = 8) {
-  const mariana = require('./mariana');
   const day = (iso, k) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); };
   const start = new Intl.DateTimeFormat('en-CA', { timeZone: GYM_TZ }).format(new Date()), end = day(start, n - 1);
-  const { days } = await mariana.scheduleRange(start, end, { fresh: true });
+  const days = await publicClasses(start, end);
   const all = Object.values(days || {});
   if (!all.some(l => l && l.length)) return '';   // empty week = failed read, not a closed gym
   const lines = [];
@@ -99,12 +130,12 @@ async function liveScheduleText(n = 8) {
     const list = days[d] || [];
     const running = list.filter(x => !x.cancelled);
     const slot = x => `${x.time}${x.endTime ? '-' + x.endTime : ''} ${x.name || 'Class'}${x.instructors && x.instructors.length ? ' (' + x.instructors.join(', ') + ')' : ''}`;
-    if (!list.length) { lines.push(`${label}: no classes scheduled`); continue; }
+    if (!list.length) { lines.push(`${label}: NO CLASSES (closed or none on the schedule)`); continue; }
     if (!running.length) { lines.push(`${label}: ALL CLASSES CANCELLED`); continue; }
     lines.push(`${label}: ${list.map(x => slot(x) + (x.cancelled ? ' [CANCELLED]' : '')).join('; ')}`);
   }
   const today = new Date(start + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-  return `Today is ${today}. Class schedule for the next ${n} days, read from Mariana Tek just now:\n${lines.join('\n')}`;
+  return `Today is ${today}. Class schedule for the next ${n} days, read just now from Mariana Tek's member schedule (only these classes exist; anything not listed is not happening):\n${lines.join('\n')}`;
 }
 
 module.exports = function mountTexts(app, deps) {
