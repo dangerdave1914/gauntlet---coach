@@ -77,6 +77,36 @@ const PROMO_HEADERS = ['Name', 'Details', 'Active', 'Starts', 'Ends', 'Updated B
 const PRECEDENT_EDITED = Number(process.env.AGENT_PRECEDENT_EDITED) || 10;
 const PRECEDENT_ASIS = Number(process.env.AGENT_PRECEDENT_ASIS) || 5;
 
+/**
+ * The next `n` days of classes for the texting agent, from Mariana Tek ONLY,
+ * read fresh for every text. The desk makes holiday cancellations and coach
+ * swaps in Mariana Tek, so a member gets what the desk published a minute ago.
+ * No fallback to the standing schedule sheet: it still lists every regular
+ * class on holidays. If Mariana Tek can't be read this returns '', and the
+ * prompt tells the agent to give no times and flag a person.
+ */
+const GYM_TZ = 'America/Chicago';
+async function liveScheduleText(n = 8) {
+  const mariana = require('./mariana');
+  const day = (iso, k) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); };
+  const start = new Intl.DateTimeFormat('en-CA', { timeZone: GYM_TZ }).format(new Date()), end = day(start, n - 1);
+  const { days } = await mariana.scheduleRange(start, end, { fresh: true });
+  const all = Object.values(days || {});
+  if (!all.some(l => l && l.length)) return '';   // empty week = failed read, not a closed gym
+  const lines = [];
+  for (let d = start; d <= end; d = day(d, 1)) {
+    const label = new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    const list = days[d] || [];
+    const running = list.filter(x => !x.cancelled);
+    const slot = x => `${x.time}${x.endTime ? '-' + x.endTime : ''} ${x.name || 'Class'}${x.instructors && x.instructors.length ? ' (' + x.instructors.join(', ') + ')' : ''}`;
+    if (!list.length) { lines.push(`${label}: no classes scheduled`); continue; }
+    if (!running.length) { lines.push(`${label}: ALL CLASSES CANCELLED`); continue; }
+    lines.push(`${label}: ${list.map(x => slot(x) + (x.cancelled ? ' [CANCELLED]' : '')).join('; ')}`);
+  }
+  const today = new Date(start + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  return `Today is ${today}. Class schedule for the next ${n} days, read from Mariana Tek just now:\n${lines.join('\n')}`;
+}
+
 module.exports = function mountTexts(app, deps) {
   const { appendRow, updateRange, readTab, tabNames, writeSetting, getSettings, sheet, emails } = deps;
   const TEXTERS = emails(process.env.TEXTERS).length ? emails(process.env.TEXTERS) : deps.ANNOUNCERS;
@@ -178,7 +208,7 @@ module.exports = function mountTexts(app, deps) {
     let promoBlock = '';
     try { promoBlock = await promoText(); } catch (e) { console.error('agent promos:', e.message); }
     let schedule = '';
-    try { schedule = deps.classSchedule ? await deps.classSchedule(8) : ''; }
+    try { schedule = await liveScheduleText(8); }
     catch (e) { console.error('agent schedule:', e.message); }
 
     const system = [
@@ -191,7 +221,7 @@ module.exports = function mountTexts(app, deps) {
       '- Billing, refunds, cancellations, injuries, complaints or anything sensitive: draft a short, warm holding reply and flag it for a human.',
       '- Do not ask for card numbers or passwords, ever.',
       'Respond with JSON only: {"reply": "...", "needs_human": true|false, "note": "one line for staff on why, or what to check", "summary": "what the member wants, in 3 to 7 plain words for the inbox, e.g. Asking class times and price"}',
-      schedule ? `\n${schedule}\nUse this for questions about class times, what's on a given day, or who's teaching. Classes marked [CANCELLED] are not happening. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nNo class schedule is available right now; for schedule questions, point them to the Mariana Tek app and flag for a human.',
+      schedule ? `\n${schedule}\nThis is the ONLY source for class times, what's on a given day, or who's teaching, holidays included: never take times for a specific date from the knowledge base, playbook or past replies. Classes marked [CANCELLED] are not happening: leave them out of the times you give, and when most of a day is cancelled, say which classes ARE running. For dates past this window, say the full schedule is in the Mariana Tek app.` : '\nThe live class schedule could not be read from Mariana Tek right now. For any question about class times or a specific day, give no times from anywhere else: point them to the Mariana Tek app, set needs_human to true and say in the note that the schedule could not be checked.',
       promoBlock,
       knowledgeText() ? `\nGauntlet knowledge base (the studio's facts, prices, policies, stock answers and judgment rules; use it). It was written for an agent that sends on its own, but here staff approve every draft: where it says to "check with the team" on a fact you don't have, write the full reply with a [bracketed placeholder] for that fact and name it in the note, instead of a vague holding reply. Its intent labels, lead stages, source notes and owner checklist are internal; never put them in a reply. Live promotions come from the promotions list above, not from this document.\n\n${knowledgeText()}` : '',
       faqText() ? `\nGauntlet playbook (approved facts and stock answers; use these):\n${faqText()}` : '',
