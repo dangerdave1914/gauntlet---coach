@@ -1007,11 +1007,14 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
 .odday{font-style:normal;font-size:.7em;padding:2px 7px;border-radius:99px;background:var(--blue);color:#fff;vertical-align:middle;letter-spacing:.04em}
 /* Red speech-bubble count: things waiting on staff. Hidden at 0. */
 .tab{position:relative}
-.tab-badge{position:absolute;top:-3px;right:0;z-index:1;min-width:17px;height:15px;padding:0 4px;border-radius:8px;
-  background:#FF3B4E;color:#fff;font:700 10px/15px Inter,system-ui,sans-serif;letter-spacing:0;text-transform:none;
-  text-align:center;pointer-events:none;box-shadow:0 1px 4px rgba(255,59,78,.45)}
-.tab-badge::after{content:"";position:absolute;left:3px;bottom:-4px;border:4px solid transparent;
-  border-top-color:#FF3B4E;border-left-color:#FF3B4E;border-width:4px 3px 0 3px}
+/* Icons fit one row, so the bar no longer scrolls sideways and the bubble can float over its edge. */
+.tabs{overflow:visible}
+.tab-badge{position:absolute;top:-10px;right:-3px;z-index:2;min-width:19px;height:19px;padding:0 5px;border-radius:10px;
+  background:#FF3B4E;color:#fff;font:700 11px/19px Inter,system-ui,sans-serif;letter-spacing:0;text-transform:none;
+  text-align:center;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.35),0 0 0 2px var(--ink,#08182E)}
+/* Sharp speech-bubble point, bottom left, like a text message. */
+.tab-badge::after{content:"";position:absolute;left:3px;bottom:-5px;width:8px;height:7px;background:#FF3B4E;
+  clip-path:polygon(0 0,100% 0,0 100%)}
 .tab-badge[hidden]{display:none}
 .badge-allow{display:block;width:100%;margin:0 0 12px;padding:10px;border-radius:12px;border:1px dashed var(--line);
   background:none;color:var(--chalk);font:inherit;font-size:calc(13px * var(--fs));cursor:pointer}
