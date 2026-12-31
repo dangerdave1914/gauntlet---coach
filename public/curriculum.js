@@ -242,7 +242,7 @@
     const f = cu.focus;
     if (f && !f.drafts) focusDrafts();
     const nodes = Array.from({ length: 8 }, (_, i) => i + 1).map(t => {
-      const a = (t - 1) / 8 * 2 * Math.PI + Math.PI / 2;   // Tower 1 at the bottom, then round to the left, like the floor
+      const a = Math.PI / 2 - (t - 1) / 8 * 2 * Math.PI;   // Tower 1 bottom center, then counterclockwise (2 to its right), like the floor and the Combos ring
       const on = f && f.tower === t, x = on ? 50 : 50 + 44 * Math.cos(a), y = on ? 50 : 50 + 44 * Math.sin(a);
       const filled = tiersOf(t).filter(tier => cellAt(t, tier)).length;
       return `<button class="cr-node${on ? ' on' : ''}${f && !on ? ' dim' : ''}" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%"
