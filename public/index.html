@@ -1137,6 +1137,77 @@ button.cu-cell{cursor:pointer}
 .cu-scr span,.cu-scr a{color:var(--chalk);font-size:calc(13px * var(--fs))}.cu-scr .warn{color:var(--warn)}
 .cu-scr a{color:var(--blue-hi);word-break:break-all;padding:4px 0}
 #cu-text{width:100%;margin-top:12px;padding:12px;color:var(--white);font:600 calc(20px * var(--fs))/1.3 'Barlow Condensed',sans-serif}
+
+/* ================= Wide screens =================
+ * SIDE: landscape phones and tablets. Icon nav down the left, one pane at a time.
+ * RAIL: desktop 1100px+. Labeled sidebar, the picked pane in the middle,
+ * Texts & Promos pinned on the right (front desk). Phones in portrait are untouched. */
+.mc-cams{display:flex;gap:8px;flex-wrap:wrap}
+.mc-cambox{position:relative;margin-top:10px;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3}
+.mc-cambox video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.mc-guide{position:absolute;inset:12% 22%;border:2px dashed rgba(255,255,255,.6);border-radius:50%}
+#mc-live .mc-shot{margin-top:10px}
+@media (min-width: 1100px), (orientation: landscape) and (min-width: 640px) {
+  body{display:grid;height:100vh;overflow:hidden;
+    grid-template-columns:var(--nav-w,84px) minmax(0,1fr);
+    grid-template-rows:auto auto minmax(0,1fr) auto;
+    grid-template-areas:"brand week" "nav days" "nav pane" "foot pane"}
+  header{display:contents}
+  header .brand{grid-area:brand;padding:calc(env(safe-area-inset-top) + 14px) 12px 8px 18px;align-self:end}
+  #weeknav{grid-area:week;padding:calc(env(safe-area-inset-top) + 10px) var(--pad) 0}
+  #day-chips{grid-area:days;padding:0 var(--pad);margin-bottom:6px}
+  .tabs{grid-area:nav;flex-direction:column;justify-content:flex-start;align-self:start;gap:6px;
+    margin:6px 0 0 12px;padding:8px;border-radius:22px;overflow:visible}
+  .tab.tab-ic{flex:none;min-height:54px;padding:12px 0}
+  main{display:contents}
+  main>section{grid-area:pane;display:none;min-height:0;overflow-y:auto;padding:12px 28px 40px}
+  main>section.on{display:block}
+  body>footer{grid-area:foot;position:static;flex-direction:column;gap:8px;padding:12px 12px calc(env(safe-area-inset-bottom) + 14px);
+    background:none;pointer-events:auto}
+  body>footer button{padding:12px 6px;font-size:12px}
+  .brand h1{font-size:18px}
+  .brand .stamp{display:none}
+  dialog{margin:auto;max-width:560px;width:calc(100% - 40px);border-radius:var(--r-lg)}
+}
+/* Landscape phones: short screens. Lean header, icons down the side (scroll
+ * if they don't all fit), and the action buttons in a row under the content. */
+@media (orientation: landscape) and (min-width: 640px) and (max-width: 1099.98px) {
+  body{grid-template-areas:"brand week" "nav days" "nav pane" "nav foot"}
+  .brand h1{display:none}
+  header .brand{padding:calc(env(safe-area-inset-top) + 8px) 8px 4px 14px}
+  #weeknav{padding-top:calc(env(safe-area-inset-top) + 6px)}
+  .day{padding-top:4px;padding-bottom:4px}
+  .tabs{align-self:stretch;margin:4px 0 8px 10px;padding:6px;gap:4px;overflow-y:auto;scrollbar-width:none}
+  .tab.tab-ic{min-height:38px;padding:6px 0}
+  .tab.tab-ic svg{width:24px;height:24px}
+  .tab-badge{top:2px;right:2px}
+  body>footer{flex-direction:row;padding:6px 20px calc(env(safe-area-inset-bottom) + 8px)}
+  body>footer button{padding:10px 6px}
+  main>section{padding:10px 20px 20px}
+}
+/* Desktop: labels next to the icons, and the right rail. */
+@media (min-width: 1100px) {
+  body{--nav-w:236px}
+  body.rail{grid-template-columns:236px minmax(0,1fr) minmax(380px,32vw);
+    grid-template-areas:"brand week rail" "nav days rail" "nav pane rail" "foot pane rail"}
+  .brand h1{font-size:22px}
+  .tabs{margin:8px 0 0 16px}
+  .tab.tab-ic{display:flex;justify-content:flex-start;gap:14px;padding:12px 16px;min-height:50px}
+  .tab-lbl{position:static;width:auto;height:auto;overflow:visible;clip:auto;
+    font:600 15px/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.07em}
+  .tab-badge{top:50%;right:12px;transform:translateY(-50%)}
+  .tab-badge::after{display:none}
+  body.rail .tab[data-pane="6"]{display:none}   /* it's the right rail */
+  body.rail #pane-texts{grid-area:rail;display:block;overflow-y:auto;min-height:0;
+    padding:calc(env(safe-area-inset-top) + 16px) 22px 30px;border-left:1px solid var(--line);
+    background:linear-gradient(180deg,rgba(61,139,255,.06),transparent 40%)}
+  body.rail #pane-texts::before{content:"Front desk · Texts & promos";display:block;margin:0 0 12px;
+    font:700 20px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--white)}
+  body.rail #pane-texts.flash{animation:railflash .9s ease}
+  main>section{padding:14px 32px 48px}
+  #pane-combos,#pane-workout,#pane-schedule,#pane-news,#pane-members{max-width:none}
+}
+@keyframes railflash{0%{box-shadow:inset 0 0 0 3px var(--blue)}100%{box-shadow:inset 0 0 0 0 transparent}}
 </style>
 </head>
 <body>
@@ -1411,15 +1482,47 @@ document.querySelectorAll('.tier button').forEach(b => b.addEventListener('click
   $('#t-black').setAttribute('aria-pressed', state.tier === 'BLACK');
   renderTowers();
 }));
-document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
-  $('#main').scrollTo({ left: $('#main').clientWidth * Number(t.dataset.pane), behavior: 'smooth' });
-}));
-$('#main').addEventListener('scroll', () => {
-  const i = Math.round($('#main').scrollLeft / $('#main').clientWidth);
+/* Three layouts, all CSS:
+ *  phone (portrait): tabs on top, panes side by side, swipe or tap to move.
+ *  SIDE (landscape phone, tablet): icon nav down the left, one pane at a time.
+ *  RAIL (desktop, 1100px+): labeled sidebar, the picked pane in the middle,
+ *    and Texts & Promos pinned on the right for the front desk. */
+const SIDE = matchMedia('(min-width: 1100px), (orientation: landscape) and (min-width: 640px)');
+const RAIL = matchMedia('(min-width: 1100px)');
+const TEXTS_PANE = 6;
+let curPane = 0;
+function showPane(i) {
+  const railed = RAIL.matches && me.canText && i === TEXTS_PANE;
+  if (railed) {   // Texts already sits on the right: point at it, keep the middle as it is
+    const r = $('#pane-texts'); r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash'); r.scrollTop = 0;
+    return;
+  }
+  curPane = i;
+  if (SIDE.matches) {
+    [...$('#main').children].forEach((sec, k) => sec.classList.toggle('on', k === i));
+    $('#main').children[i].scrollTop = 0;
+    markTab(i);
+  } else $('#main').scrollTo({ left: $('#main').clientWidth * i, behavior: 'smooth' });
+}
+function markTab(i) {
   document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', Number(t.dataset.pane) === i));
   const cur = document.querySelector(`.tab[data-pane="${i}"]`);
-  if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (cur && !SIDE.matches) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if ($('#main').children[i] && $('#main').children[i].id === 'pane-ondemand') odLoad();
+}
+function applyLayout() {
+  document.body.classList.toggle('rail', RAIL.matches && !!me.canText);
+  if (RAIL.matches && me.canText && curPane === TEXTS_PANE) curPane = 4;   // Texts moved to the right; show Members
+  if (SIDE.matches) { showPane(curPane); }
+  else { [...$('#main').children].forEach(sec => sec.classList.remove('on')); requestAnimationFrame(() => {
+    $('#main').scrollTo({ left: $('#main').clientWidth * curPane }); markTab(curPane); }); }
+}
+SIDE.addEventListener('change', applyLayout); RAIL.addEventListener('change', applyLayout);
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showPane(Number(t.dataset.pane))));
+$('#main').addEventListener('scroll', () => {
+  if (SIDE.matches) return;
+  const i = Math.round($('#main').scrollLeft / $('#main').clientWidth);
+  curPane = i; markTab(i);
 });
 
 async function load() {
@@ -2236,8 +2339,7 @@ function renderNews() {
     b.innerHTML = `<h3>${esc(a.title)}</h3><p>${esc(a.message || '')}</p>` +
       (list.length > 1 ? `<span class="more">+${list.length - 1} more in News</span>` : '');
     $('#pane-combos').insertBefore(b, $('#pane-combos').firstChild);
-    b.querySelector('.more')?.addEventListener('click', () =>
-      $('#main').scrollTo({ left: $('#pane-news').offsetLeft, behavior: 'smooth' }));
+    b.querySelector('.more')?.addEventListener('click', () => showPane([...$('#main').children].indexOf($('#pane-news'))));
   }
 
   const news = list.length
@@ -3125,7 +3227,8 @@ function paintCard() {
   const shotBar = mc.shot
     ? `<div class="mc-shot"><button id="mc-retake">Retake</button><button class="primary" id="mc-use" ${mc.shot.busy ? 'disabled' : ''}>${mc.shot.busy ? 'Saving…' : 'Use this photo'}</button></div>
        ${mc.shot.msg ? `<p class="${mc.shot.ok ? 'sub' : 'err'}" style="margin-top:6px;overflow-wrap:anywhere">${esc(mc.shot.msg)}</p>` : ''}`
-    : `<label class="mc-cam">📷 ${photo ? 'Retake photo' : 'Assign photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>`;
+    : `<div class="mc-cams"><label class="mc-cam">📷 ${photo ? 'Retake photo' : 'Assign photo'}<input type="file" id="mc-file" accept="image/*" capture="environment" hidden></label>
+       ${CAN_WEBCAM ? '<button class="mc-cam" id="mc-webcam">🎥 Use webcam</button>' : ''}</div><div id="mc-live"></div>`;
   $('#sheet').innerHTML = `
     <div class="mc-top">${face}<div><h2 style="margin:0">${esc(name)}</h2><div class="when">${contact}</div></div></div>
     ${shotBar}
@@ -3137,10 +3240,39 @@ function paintCard() {
   if ($('#mc-file')) $('#mc-file').onchange = e => takeShot(e.target.files && e.target.files[0]);
   if ($('#mc-retake')) $('#mc-retake').onclick = () => { mc.shot = null; paintCard(); setTimeout(() => $('#mc-file') && $('#mc-file').click(), 50); };
   if ($('#mc-use')) $('#mc-use').onclick = sendShot;
+  if ($('#mc-webcam')) $('#mc-webcam').onclick = startWebcam;
   if ($('#mc-book')) $('#mc-book').onclick = () => bookDialog({ ...mc.pre, name });
 }
 
 /** Camera photo -> centered square, 600px, JPEG: small enough to upload fast. */
+/* Desktop: browsers ignore the phone-camera shortcut and just open a file
+ * picker, so the front desk computer gets a live webcam view instead. The
+ * snapshot goes through the same square crop and "Use this photo" step. */
+const CAN_WEBCAM = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && matchMedia('(pointer: fine)').matches;
+let camStream = null;
+function stopWebcam() { if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; } }
+async function startWebcam() {
+  const box = $('#mc-live'); if (!box) return;
+  box.innerHTML = '<p class="sub">Starting the camera… allow it if the browser asks.</p>';
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 } }, audio: false });
+  } catch (e) {
+    box.innerHTML = `<p class="err">${/denied|allowed/i.test(e.message) ? 'The browser blocked the camera. Allow it in the address bar, then try again.' : 'No camera found on this computer.'}</p>`;
+    return;
+  }
+  box.innerHTML = `<div class="mc-cambox"><video autoplay playsinline muted></video><i class="mc-guide"></i></div>
+    <div class="mc-shot"><button id="mc-camstop">Cancel</button><button class="primary" id="mc-snap">Take photo</button></div>`;
+  const v = box.querySelector('video'); v.srcObject = camStream;
+  $('#mc-camstop').onclick = () => { stopWebcam(); box.innerHTML = ''; };
+  $('#mc-snap').onclick = () => {
+    const cv = document.createElement('canvas'); cv.width = v.videoWidth; cv.height = v.videoHeight;
+    const g = cv.getContext('2d'); g.translate(cv.width, 0); g.scale(-1, 1); g.drawImage(v, 0, 0);   // un-mirror the preview
+    stopWebcam();
+    cv.toBlob(b => takeShot(b), 'image/jpeg', 0.92);
+  };
+}
+$('#dlg').addEventListener('close', stopWebcam);
+
 function takeShot(file) {
   if (!file) return;
   const img = new Image(), url = URL.createObjectURL(file);
@@ -4901,7 +5033,9 @@ if ('serviceWorker' in navigator) {
   // Every page shows the ring from the first moment, not a blank screen.
   ['#towers', '#pane-workout', '#od-list', '#pane-schedule', '#pane-members', '#pane-news']
     .forEach(id => { $(id).innerHTML = loader(); });
+  applyLayout();
   await bootIdentity();   // permissions decide what the schedule pane offers
+  applyLayout();          // front desk gets Texts pinned on the right on a desktop
   load();
   loadSchedule();
   loadNotes();
