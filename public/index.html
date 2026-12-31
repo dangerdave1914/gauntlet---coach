@@ -1209,6 +1209,50 @@ button.cu-cell{cursor:pointer}
   #pane-combos,#pane-workout,#pane-schedule,#pane-news,#pane-members{max-width:none}
 }
 @keyframes railflash{0%{box-shadow:inset 0 0 0 3px var(--blue)}100%{box-shadow:inset 0 0 0 0 transparent}}
+
+/* ---- Curriculum: tower ring editor ---- */
+.cr-stage{display:flex;justify-content:center;margin:6px 0 4px}
+.cr-ring{position:relative;width:min(100%, calc(100vh - 150px), 820px);aspect-ratio:1}
+.cr-ring::before{content:'';position:absolute;inset:6%;border:2px dashed var(--line);border-radius:50%;transition:opacity .3s}
+.cr-stage.open .cr-ring::before{opacity:.35}
+.cr-node{position:absolute;transform:translate(-50%,-50%);width:clamp(46px, 9%, 70px);aspect-ratio:1;border-radius:50%;
+  border:2px solid var(--blue);background:var(--card);color:var(--white);font:700 clamp(18px, 3.4vmin, 28px) 'Barlow Condensed',sans-serif;
+  cursor:pointer;box-shadow:var(--shadow);transition:left .38s cubic-bezier(.2,.8,.2,1),top .38s cubic-bezier(.2,.8,.2,1),opacity .3s,width .38s,transform .15s;z-index:2}
+.cr-node:hover{transform:translate(-50%,-50%) scale(1.08)}
+.cr-node.on{width:clamp(56px, 12%, 92px);background:var(--blue);color:#fff;box-shadow:0 0 0 8px color-mix(in srgb, var(--blue) 25%, transparent),var(--shadow);z-index:3;cursor:default}
+.cr-node.dim{opacity:.18;pointer-events:none}
+.cr-gap{position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:#FF9E3D;border:2px solid var(--card)}
+.cr-card{position:absolute;z-index:4;display:flex;flex-direction:column;gap:6px;width:44%;padding:12px 14px;border-radius:18px;
+  border:2px solid transparent;box-shadow:0 12px 30px rgba(0,0,0,.28);cursor:text;animation:crOut .42s cubic-bezier(.2,.8,.2,1) both}
+.cr-card.p-t{left:50%;top:4%;transform:translateX(-50%);--from:translate(-50%,60%) scale(.3)}
+.cr-card.p-l{left:2%;top:58%;--from:translate(60%,-40%) scale(.3);animation-delay:.05s}
+.cr-card.p-r{right:2%;top:58%;--from:translate(-60%,-40%) scale(.3);animation-delay:.1s}
+.cr-stage.two .cr-card{top:30%;width:40%}
+.cr-card.WHITE{background:#fff;color:#08172E;border-color:#D5DEEA}.cr-card.BLUE{background:#1546D8;color:#fff}.cr-card.BLACK{background:#000;color:#fff;border-color:#2A3A55}
+.cr-card.changed{border-color:#FFB020}
+.cr-lab{display:flex;justify-content:space-between;align-items:center;font:700 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.9}
+.cr-lab em{font-style:normal;font-size:.8em;letter-spacing:.06em;padding:2px 8px;border-radius:99px;background:#FFB020;color:#08172E}
+.cr-ta{width:100%;box-sizing:border-box;resize:vertical;border:0;border-radius:10px;padding:10px 12px;background:rgba(127,127,127,.14);color:inherit;
+  font:700 clamp(16px, 2.2vmin, 22px)/1.25 'Barlow Condensed',sans-serif;letter-spacing:.03em;text-transform:uppercase}
+.cr-stage.two .cr-ta{text-transform:none;font:500 15px/1.4 Inter,system-ui,sans-serif}
+.cr-ta:focus{outline:3px solid color-mix(in srgb, var(--blue) 60%, transparent)}
+.cr-ta::placeholder{color:inherit;opacity:.45;font-style:italic}
+@keyframes crOut{from{opacity:0;transform:var(--from)}}
+.cr-card.p-t{animation-name:crOutT}
+@keyframes crOutT{from{opacity:0;transform:translate(-50%,60%) scale(.3)}to{opacity:1;transform:translateX(-50%)}}
+.cr-bar{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;max-width:820px;margin:0 auto}
+.cr-bar .cu-btn{flex:1 1 110px;margin:6px 0}
+.cr-bar .cr-step{flex:0 0 52px;font-size:22px;padding:8px 0}
+/* Narrow phones: the ring keeps the towers; the open tower's combos stack under the center. */
+@media (max-width: 699px) {
+  .cr-stage.open .cr-ring{aspect-ratio:auto;height:auto;padding-top:96px}
+  .cr-stage.open .cr-ring::before{display:none}
+  .cr-stage.open .cr-node.dim{display:none}
+  .cr-stage.open .cr-node.on{top:44px!important}
+  .cr-stage.open .cr-card{position:relative;inset:auto;left:auto;right:auto;top:auto;transform:none;width:100%;margin-bottom:10px;--from:translateY(-30px) scale(.9)}
+  .cr-stage.open .cr-card.p-t{animation-name:crOut;order:-1}
+  .cr-stage.open .cr-ring{display:flex;flex-direction:column}
+}
 </style>
 </head>
 <body>
