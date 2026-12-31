@@ -1162,6 +1162,7 @@ button.cu-cell{cursor:pointer}
   main{display:contents}
   main>section{grid-area:pane;display:none;min-height:0;overflow-y:auto;padding:12px 28px 40px}
   main>section.on{display:block}
+  #towers .ring .node{width:var(--node-d,44px);height:var(--node-d,44px);font-size:calc(var(--node-d,44px) * .44);border-width:2.5px}
   body>footer{grid-area:foot;position:static;flex-direction:column;gap:8px;padding:12px 12px calc(env(safe-area-inset-bottom) + 14px);
     background:none;pointer-events:auto}
   body>footer button{padding:12px 6px;font-size:12px}
@@ -1502,6 +1503,7 @@ function showPane(i) {
     [...$('#main').children].forEach((sec, k) => sec.classList.toggle('on', k === i));
     $('#main').children[i].scrollTop = 0;
     markTab(i);
+    if (i === 0) requestAnimationFrame(sizeRing);   // the ring was hidden; size it now it can be measured
   } else $('#main').scrollTo({ left: $('#main').clientWidth * i, behavior: 'smooth' });
 }
 function markTab(i) {
@@ -1513,7 +1515,7 @@ function markTab(i) {
 function applyLayout() {
   document.body.classList.toggle('rail', RAIL.matches && !!me.canText);
   if (RAIL.matches && me.canText && curPane === TEXTS_PANE) curPane = 4;   // Texts moved to the right; show Members
-  if (SIDE.matches) { showPane(curPane); }
+  if (SIDE.matches) { showPane(curPane); requestAnimationFrame(sizeRing); }
   else { [...$('#main').children].forEach(sec => sec.classList.remove('on')); requestAnimationFrame(() => {
     $('#main').scrollTo({ left: $('#main').clientWidth * curPane }); markTab(curPane); }); }
 }
@@ -1627,15 +1629,22 @@ function sizeRing() {
   const pane = $('#pane-combos');
   const nw = (ring.querySelector('.node') || {}).offsetWidth || 44;
   ring.style.marginTop = '0px';
-  const top = ring.getBoundingClientRect().top - $('#main').getBoundingClientRect().top;
-  const bar = $('footer') ? $('footer').offsetHeight : 70;
-  const room = $('#main').clientHeight - top - bar - 8;
-  const wide = pane.clientWidth - 8 - 2 * Math.max(0, nw - 44);
+  // Phone: panes scroll inside #main under a floating footer. Wide layouts:
+  // the pane is its own column and the footer sits in the sidebar.
+  const side = typeof SIDE !== 'undefined' && SIDE.matches;
+  const frame = side ? pane : $('#main');
+  const top = ring.getBoundingClientRect().top - frame.getBoundingClientRect().top + (side ? pane.scrollTop : 0);
+  const bar = side ? parseFloat(getComputedStyle(pane).paddingBottom) || 24 : ($('footer') ? $('footer').offsetHeight : 70);
+  const room = frame.clientHeight - top - bar - 8;
+  const padX = side ? parseFloat(getComputedStyle(pane).paddingLeft) * 2 : 0;
+  const wide = pane.clientWidth - padX - 8 - 2 * Math.max(0, nw - 44);
   const d = Math.max(260, Math.min(wide, room));       // a true circle: full width, unless the height runs out first
   ring.style.width = d + 'px';
   ring.style.height = d + 'px';
   ring.style.marginLeft = Math.round((box.clientWidth - d) / 2) + 'px';   // centred on the screen, past the side padding
   ring.style.marginTop = Math.max(0, Math.floor((room - d) / 2)) + 'px';   // centred in any spare height
+  // Wide screens: the tower circles grow with the ring so it keeps its proportions.
+  if (side) ring.style.setProperty('--node-d', Math.round(Math.min(78, Math.max(44, d * 0.085))) + 'px');
 
   // the clear space inside the ring of towers, as a rectangle that fits in it
   const node = ring.querySelector('.node');
