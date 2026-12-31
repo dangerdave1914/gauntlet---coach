@@ -262,16 +262,18 @@
     }
     const n = f ? dirtyTiers(f).length : 0;
     const bar = f ? `<div class="cr-bar">
-        <button class="cu-btn cr-step" data-cu="tstep" data-d="-1" aria-label="Previous tower">‹</button>
         <button class="cu-btn" data-cu="texit">Exit</button>
         <button class="cu-btn" data-cu="tsave" ${n ? '' : 'disabled'}>Save${n ? ` (${n})` : ''}</button>
         <button class="cu-btn go" data-cu="tdeploy">Deploy</button>
-        <button class="cu-btn cr-step" data-cu="tstep" data-d="1" aria-label="Next tower">›</button></div>
+</div>
       <div class="err">${esc(f.err || '')}</div>
       <p class="cu-note">${f.tower === 2 ? 'Each side has its own workout and screen.' : 'Write each combo for the A screen (right foot); the B screen is mirrored for you.'} Each line is a line on the screen.
         Save keeps it in the schedule. Deploy saves and updates Tower ${f.tower}'s slides.</p>`
       : '<p class="cu-note">Tap a tower to open its combos.</p>';
-    return `<div class="cr-stage${f ? ' open' : ''}${f && f.tower === 2 ? ' two' : ''}"><div class="cr-ring">${nodes}${cards}</div></div>${bar}`;
+    // ‹ › sit right beside the open tower's number, level with it.
+    const arrows = f ? `<button class="cr-arrow prev" data-cu="tstep" data-d="-1" aria-label="Tower ${((f.tower + 6) % 8) + 1}">‹</button>
+      <button class="cr-arrow next" data-cu="tstep" data-d="1" aria-label="Tower ${(f.tower % 8) + 1}">›</button>` : '';
+    return `<div class="cr-stage${f ? ' open' : ''}${f && f.tower === 2 ? ' two' : ''}"><div class="cr-ring">${nodes}${arrows}${cards}</div></div>${bar}`;
   }
   function openTower(t) {
     if (cu.focus) { focusDrafts(); if (dirtyTiers(cu.focus).length && !confirm(`Tower ${cu.focus.tower} has edits that aren't saved. Leave them?`)) return; }
