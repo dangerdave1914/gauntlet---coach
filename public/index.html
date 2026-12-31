@@ -955,6 +955,16 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
 .tx-pill{font:600 calc(11px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;padding:2px 8px;border-radius:999px;background:rgba(61,139,255,.16);color:var(--blue)}
 .tx-pill.warn{background:rgba(242,180,65,.18);color:var(--warn)}
 .tab .tab-2l{display:inline-block;line-height:.95;font-size:.82em;vertical-align:middle;margin:-4px 0}
+/* Red speech-bubble count: things waiting on staff. Hidden at 0. */
+.tab{position:relative}
+.tab-badge{position:absolute;top:-3px;right:0;z-index:1;min-width:17px;height:15px;padding:0 4px;border-radius:8px;
+  background:#FF3B4E;color:#fff;font:700 10px/15px Inter,system-ui,sans-serif;letter-spacing:0;text-transform:none;
+  text-align:center;pointer-events:none;box-shadow:0 1px 4px rgba(255,59,78,.45)}
+.tab-badge::after{content:"";position:absolute;left:3px;bottom:-4px;border:4px solid transparent;
+  border-top-color:#FF3B4E;border-left-color:#FF3B4E;border-width:4px 3px 0 3px}
+.tab-badge[hidden]{display:none}
+.badge-allow{display:block;width:100%;margin:0 0 12px;padding:10px;border-radius:12px;border:1px dashed var(--line);
+  background:none;color:var(--chalk);font:inherit;font-size:calc(13px * var(--fs));cursor:pointer}
 .pr-card{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px}
 .pr-card.off{opacity:.6}
 .pr-card h3{margin:0 0 4px;font-size:calc(16px * var(--fs))}
@@ -990,6 +1000,9 @@ dialog::backdrop{background:rgba(3,8,18,.6);backdrop-filter:blur(4px);-webkit-ba
 .tx-row.done{opacity:.72}
 .tx-av{flex:none;width:44px;height:44px;border-radius:50%;background:var(--tx-soft);color:var(--blue);display:grid;place-items:center}
 .tx-av svg{width:20px;height:20px}
+/* Contact avatar: gradient from two palette colors the glyph doesn't use, so the glyph pops. */
+.tx-av.av{box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.tx-av.av svg{width:30px;height:30px;filter:drop-shadow(0 0 .8px #08182E) drop-shadow(0 0 .8px #08182E) drop-shadow(0 1px 2px rgba(8,24,46,.55))}
 .tx-body{display:block;flex:1;min-width:0}
 .tx-l1{display:flex;align-items:baseline;gap:8px}
 .tx-who{flex:1;min-width:0;font-weight:600;font-size:calc(16px * var(--fs));color:var(--white);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1153,8 +1166,8 @@ button.cu-cell{cursor:pointer}
   <button class="tab" role="tab" aria-selected="false" data-pane="2"><span class="tab-2l">On<br>Demand</span></button>
   <button class="tab" role="tab" aria-selected="false" data-pane="3">Schedule</button>
   <button class="tab" role="tab" aria-selected="false" data-pane="4">Members</button>
-  <button class="tab" role="tab" aria-selected="false" data-pane="5">News</button>
-  <button class="tab" role="tab" aria-selected="false" data-pane="6"><span class="tab-2l">Texts &amp;<br>Promos</span></button>
+  <button class="tab" role="tab" aria-selected="false" data-pane="5">News<span class="tab-badge" id="badge-news" hidden></span></button>
+  <button class="tab" role="tab" aria-selected="false" data-pane="6"><span class="tab-2l">Texts &amp;<br>Promos</span><span class="tab-badge" id="badge-texts" hidden></span></button>
 </div>
 
 <main id="main">
@@ -2139,6 +2152,7 @@ function renderNews() {
 
   $('#pane-news').innerHTML = `<h2 class="sec">Announcements</h2>${news}
     <h2 class="sec">Coach notes</h2>
+    ${badgeAllowHtml()}
     <div class="compose">
       <div class="seg" id="nt-kind">
         <button data-kind="note" aria-pressed="${notes.kind === 'note'}">Coach note</button>
@@ -2183,7 +2197,10 @@ async function loadNotes() {
   } catch (e) { notes.list = notes.list || []; }
   notes.loaded = true;
   const el = $('#notes-list'); if (el) el.innerHTML = notesHtml();
+  updateBadges();
 }
+// Keep the News count fresh while the app is open.
+setInterval(() => { if (!document.hidden) loadNotes(); }, 60000);
 
 $('#pane-news').addEventListener('click', async e => {
   const k = e.target.closest('#nt-kind button');
@@ -2207,6 +2224,7 @@ $('#pane-news').addEventListener('click', async e => {
       if (d.notes) notes.list = d.notes;
       $('#nt-text').value = '';
       $('#notes-list').innerHTML = notesHtml();
+      updateBadges();
     } catch (err) { $('#nt-err').textContent = err.message; }
     btn.disabled = false; btn.textContent = 'Post note';
     return;
@@ -2218,6 +2236,7 @@ $('#pane-news').addEventListener('click', async e => {
       const d = await post('/api/notes/status', { email: me.email, row: Number(m.dataset.note), status: m.dataset.to });
       notes.list = d.notes || notes.list;
       $('#notes-list').innerHTML = notesHtml();
+      updateBadges();
     } catch { m.disabled = false; }
   }
 });
@@ -2432,10 +2451,82 @@ function txSyn(t) {
   const m = String(t.message || '').replace(/\s+/g, ' ').trim();
   return m.length > 60 ? m.slice(0, 58) + '…' : m;
 }
+/* ---------- contact avatars ----------
+ * Each phone number gets a glyph and colors from the soft fluorescent palette.
+ * The number decides them (same hash every time), so a contact always looks the same.
+ * Parts of one glyph never share a color; the background uses two colors the glyph doesn't. */
+const AV_PAL = ['#FF71CE', '#B967FF', '#01CDFE', '#05FFA1', '#FF9E7A', '#FFF59E'];
+const AV_GLYPHS = {
+  kettlebell: [
+    ['body', c => `<path d="M28 84A26 26 0 1 1 68 84Z" fill="${c}"/>`],
+    ['handle', c => `<path d="M27 46V33a21 21 0 0 1 42 0v13H59V34a11 11 0 0 0-22 0v12Z" fill="${c}"/>`]],
+  dumbbell: [
+    ['handle', c => `<g fill="${c}"><rect x="30" y="44" width="36" height="8" rx="4"/><rect x="3" y="41" width="7" height="14" rx="3.5"/><rect x="86" y="41" width="7" height="14" rx="3.5"/></g>`],
+    ['plates', c => `<g fill="${c}"><rect x="19" y="26" width="10" height="44" rx="4"/><rect x="11" y="33" width="7" height="30" rx="3.5"/><rect x="67" y="26" width="10" height="44" rx="4"/><rect x="78" y="33" width="7" height="30" rx="3.5"/></g>`]],
+  fist: [
+    ['fingers', c => `<g fill="${c}"><rect x="25" y="14" width="11" height="24" rx="5.5"/><rect x="37.5" y="11" width="11" height="27" rx="5.5"/><rect x="50" y="12" width="11" height="26" rx="5.5"/><rect x="62.5" y="16" width="10" height="22" rx="5"/></g>`],
+    ['glove', c => `<g fill="${c}"><rect x="21" y="30" width="55" height="38" rx="11"/><rect x="25" y="70" width="47" height="16" rx="5"/></g>`],
+    ['thumb', c => `<rect x="17" y="44" width="38" height="13" rx="6.5" fill="${c}" stroke="#14294A" stroke-width="4"/>`]],
+  bag: [
+    ['bag', c => `<path transform="translate(28 30)" d="M12 0h16a6 6 0 0 1 6 6v1c4 2 6 5.5 6 10v28c0 8-5 13-13 13H13C5 58 0 53 0 45V17c0-4.5 2-8 6-10V6a6 6 0 0 1 6-6Z" fill="${c}"/>`],
+    ['chain', c => `<g fill="${c}"><path transform="translate(42 7)" fill-rule="evenodd" d="M6 0a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V6a6 6 0 0 0-6-6Zm0 4a2 2 0 0 1 2 2v6a2 2 0 0 1-4 0V6a2 2 0 0 1 2-2Z"/><rect x="46" y="23" width="4" height="10"/></g>`]],
+  tower: [
+    ['rack', c => `<path transform="translate(9 8)" d="M13 0h52q7 0 7 7v65h2a4 4 0 0 1 0 8H57a4 4 0 0 1 0-8h5V10H16v62h5a4 4 0 0 1 0 8H4a4 4 0 0 1 0-8h2V7q0-7 7-7Z" fill="${c}"/>`],
+    ['chain', c => `<rect x="45" y="16" width="6" height="18" rx="3" fill="${c}"/>`],
+    ['bag', c => `<rect x="35" y="30" width="26" height="45" rx="10" fill="${c}"/>`]],
+  g: [
+    ['mark', c => `<g fill="none" stroke="${c}" stroke-linecap="round" stroke-linejoin="round"><path d="M48 6l36 12v30c0 22-16 36-36 44-20-8-36-22-36-44V18Z" stroke-width="8"/><path d="M63 37c-3-6-9-9-15-9-10 0-17 8-17 19s7 19 17 19c9 0 16-6 17-15H49" stroke-width="9"/></g>`]],
+};
+const AV_NAMES = Object.keys(AV_GLYPHS);
+function avHash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function avRng(seed) { return () => { seed = (Math.imul(seed ^ (seed >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return seed / 4294967296; }; }
+const avCache = new Map();
+function avatar(from) {
+  const key = String(from || '').replace(/\D/g, '').slice(-10) || String(from || '?');
+  if (avCache.has(key)) return avCache.get(key);
+  const h = avHash(key), r = avRng(h), name = AV_NAMES[h % AV_NAMES.length], parts = AV_GLYPHS[name];
+  const pool = AV_PAL.slice(), col = {};
+  for (const [p] of parts) if (p !== 'thumb') col[p] = pool.splice(Math.floor(r() * pool.length), 1)[0];
+  col.thumb = col.fingers;   // bare skin of the fingerless glove reads as one color
+  const a = pool.splice(Math.floor(r() * pool.length), 1)[0], b = pool[Math.floor(r() * pool.length)];
+  const html = `<span class="tx-av av" style="background:linear-gradient(135deg,${a},${b})" aria-hidden="true">` +
+    `<svg viewBox="0 0 96 96">${parts.map(([p, draw]) => draw(col[p])).join('')}</svg></span>`;
+  avCache.set(key, html);
+  return html;
+}
+
+/* ---------- counts: tab bubbles + home-screen icon ----------
+ * Texts = waiting on a reply (front desk only). News = open coach notes.
+ * The icon shows the total; the phone draws its own round badge there. */
+function updateBadges() {
+  const texts = me.canText && tx.loaded ? tx.list.filter(t => !TX_DONE.test(t.status)).length : 0;
+  const news = notes.loaded ? notes.list.filter(n => !/^(done|closed)$/i.test(n.status)).length : 0;
+  for (const [id, n] of [['#badge-texts', texts], ['#badge-news', news]]) {
+    const el = $(id); if (!el) continue;
+    el.hidden = !n; el.textContent = n > 9 ? '9+' : String(n);
+  }
+  const total = texts + news;
+  try {
+    if (total && navigator.setAppBadge) navigator.setAppBadge(total).catch(() => {});
+    else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  } catch { /* not supported here */ }
+}
+/* iPhone only shows the icon count once notifications are allowed (and the app is on the Home Screen). */
+function badgeAllowHtml() {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!('setAppBadge' in navigator) || !('Notification' in window) || !standalone || Notification.permission !== 'default') return '';
+  return '<button class="badge-allow" id="badge-allow">Show the waiting count on the app icon</button>';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#badge-allow'); if (!b) return;
+  try { await Notification.requestPermission(); } catch {}
+  b.remove(); updateBadges();
+});
+
 function txRow(t) {
   const w = txWhen(t.received), done = TX_DONE.test(t.status);
   return `<button class="tx-row ${done ? 'done' : ''}" data-open="${t.row}">
-    <span class="tx-av">${TX_CHAT}</span>
+    ${avatar(t.from || t.fromPretty)}
     <span class="tx-body">
       <span class="tx-l1"><span class="tx-who">${esc(t.fromPretty)}</span><span class="tx-time">${esc(w.time)}</span></span>
       <span class="tx-syn" style="display:block">${esc(txSyn(t))}</span>
@@ -2445,7 +2536,7 @@ function txRow(t) {
 function txCard(t) {
   const w = txWhen(t.received), done = TX_DONE.test(t.status), human = /^NEEDS HUMAN/.test(t.note || '');
   const note = String(t.note || '').replace(/^NEEDS HUMAN\s*·\s*/, '');
-  const head = `<div class="tx-head" data-close="1"><span class="tx-av">${TX_CHAT}</span>
+  const head = `<div class="tx-head" data-close="1">${avatar(t.from || t.fromPretty)}
       <span class="tx-body"><span class="tx-who" style="display:block">${esc(t.fromPretty)}</span>
       <span class="tx-sub">${esc(txDayLabel(w.day))} · ${esc(w.time)}</span></span>
       <button class="tx-chev" data-close="1" aria-label="Collapse">${TX_UP}</button></div>`;
@@ -2511,6 +2602,7 @@ function txHtml() {
 
 function renderTexts() {
   const el = $('#pane-texts');
+  updateBadges();   // counts stay right even when the list itself waits for typing to finish
   // Don't wipe a reply someone is typing when the 30-second refresh lands.
   // A tap (open, close, switch view) forces it; only the background refresh waits.
   if (!renderTexts.force && el.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
