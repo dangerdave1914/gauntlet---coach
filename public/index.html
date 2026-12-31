@@ -1208,6 +1208,31 @@ button.cu-cell{cursor:pointer}
   main>section{padding:14px 32px 48px}
   #pane-combos,#pane-workout,#pane-schedule,#pane-news,#pane-members{max-width:none}
 }
+/* Desktop rail: its own compact type scale (a phone's big Text size setting
+ * shouldn't balloon a 420px column), one line per field, tight rows that scroll. */
+@media (min-width: 1100px) {
+  body.rail #pane-texts{--fs:1;font-size:14px;padding-left:18px;padding-right:18px}
+  body.rail #pane-texts::before{font-size:17px;margin-bottom:10px}
+  body.rail #pane-texts .tx-top{margin:0 0 10px;gap:8px;flex-wrap:nowrap}
+  body.rail #pane-texts .tx-count{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.rail #pane-texts .tx-live{font-size:11.5px;padding:4px 9px;white-space:nowrap;flex:none}
+  body.rail #pane-texts .tx-seg{margin-bottom:12px;padding:3px;border-radius:11px}
+  body.rail #pane-texts .tx-seg button{font-size:13px;padding:7px 0;border-radius:8px}
+  body.rail #pane-texts .tx-day{font-size:11px;margin:12px 2px 6px;letter-spacing:.1em}
+  body.rail #pane-texts .tx-row{gap:12px;padding:11px 14px;margin-bottom:8px;border-radius:14px}
+  body.rail #pane-texts .tx-av{width:38px;height:38px}
+  body.rail #pane-texts .tx-av.av svg{width:26px;height:26px}
+  body.rail #pane-texts .tx-av.av-classic svg{width:22px;height:22px}
+  body.rail #pane-texts .tx-l1{align-items:baseline;gap:10px}
+  body.rail #pane-texts .tx-who{font-size:14.5px;font-weight:600}
+  body.rail #pane-texts .tx-time{font-size:12px;flex:none}
+  body.rail #pane-texts .tx-syn{font-size:13px;line-height:1.35;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.rail #pane-texts .tx-tag{font-size:11px;padding:2px 8px;margin-top:6px}
+  body.rail #pane-texts .tx-open{padding:14px 16px;font-size:14px}
+  body.rail #pane-texts .tx-open textarea,body.rail #pane-texts .tx-open input{font-size:14px}
+  body.rail #pane-texts .tx-bub{font-size:14px}
+  body.rail #pane-texts .sec{font-size:17px}
+}
 @keyframes railflash{0%{box-shadow:inset 0 0 0 3px var(--blue)}100%{box-shadow:inset 0 0 0 0 transparent}}
 
 /* ---- Curriculum: tower ring editor ---- */
