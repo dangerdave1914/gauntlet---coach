@@ -261,9 +261,40 @@ section{flex:none;width:100%;scroll-snap-align:start;overflow-y:auto;padding:14p
   border:3px solid var(--blue);box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer}
 #st-size::-moz-range-thumb{width:26px;height:26px;border-radius:50%;background:#fff;border:3px solid var(--blue);cursor:pointer}
 .size-val{font:600 13px 'Barlow Condensed',sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);margin-left:6px}
-.av-prev{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.av-prev .tx-av{width:40px;height:40px}
-.cast-body{margin-top:10px}
+/* Settings as modules: tap a section to open it, one at a time. */
+.set-title{font-size:calc(30px * var(--fs))}
+.smod{margin-top:12px;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.02);overflow:hidden}
+.smod.open{border-color:rgba(90,162,255,.55);background:rgba(61,139,255,.06)}
+.smod-h{display:flex;align-items:center;gap:14px;width:100%;padding:16px;border:0;background:none;color:var(--white);text-align:left;cursor:pointer;font:inherit}
+.smod-ic{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--card-2,#173A66);color:var(--blue)}
+.smod-ic svg{width:24px;height:24px}
+.smod-ic .tx-av{width:44px;height:44px}
+.smod-ic .tx-av svg{width:28px;height:28px}
+.smod-t{flex:1;min-width:0}
+.smod-t b{display:block;font:700 calc(22px * var(--fs))/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.04em}
+.smod-t small{display:block;margin-top:3px;color:var(--chalk);font-size:calc(13px * var(--fs))}
+.smod-chev{font-style:normal;font-size:26px;color:var(--chalk);transition:transform .2s}
+.smod.open .smod-chev{transform:rotate(90deg);color:var(--blue)}
+.smod-b{display:none;padding:2px 16px 18px}
+.smod.open .smod-b{display:block}
+.smod-b .set-row:first-child{margin-top:4px}
+.bstyles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.bstyles button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 6px 12px;border-radius:14px;
+  border:1px solid var(--line);background:var(--card);color:var(--white);cursor:pointer;font:inherit}
+.bstyles button[aria-pressed="true"]{border-color:var(--blue);box-shadow:0 0 0 2px rgba(61,139,255,.45)}
+.bstyles .tx-av{width:64px;height:64px}
+.bstyles .tx-av svg{width:42px;height:42px}
+.bstyles .tx-av.av-classic svg{width:36px;height:36px}
+.bstyles b{font:700 calc(16px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.bstyles small{color:var(--chalk);font-size:calc(11px * var(--fs));text-align:center;line-height:1.25}
+.av-prev{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+.av-prev .tx-av{width:100%;height:auto;aspect-ratio:1}
+.av-prev .tx-av svg{width:66%;height:66%}
+.av-prev .tx-av.av-classic svg{width:58%;height:58%}
+.set-done{width:100%;margin-top:20px;padding:14px;border-radius:12px;border:0;background:var(--blue);color:#fff;
+  font:600 calc(15px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
+.cast-body{margin-top:14px}
+.cast-body .cast-go{margin-top:6px}
 .cast-body .od-search{margin-bottom:8px}
 .cast-body .seg{margin:2px 0 10px}
 .cast-go{display:block;width:100%;padding:13px;border:0;border-radius:12px;background:var(--grad,var(--blue));color:#fff;
@@ -4582,33 +4613,52 @@ function openSettings() {
   $('#dlg').showModal();
   const seg = (id, items, cur) => `<div class="seg" id="${id}">${items.map(([v, label, cls]) =>
     `<button data-v="${v}" class="${cls || ''}" aria-pressed="${String(v) === String(cur)}">${label}</button>`).join('')}</div>`;
+  const mod = (key, icon, title, sum, body) => `<div class="smod ${settingsOpen === key ? 'open' : ''}" data-mod="${key}">
+      <button class="smod-h" aria-expanded="${settingsOpen === key}"><span class="smod-ic">${icon}</span>
+        <span class="smod-t"><b>${title}</b><small id="sum-${key}">${sum}</small></span><i class="smod-chev">›</i></button>
+      <div class="smod-b">${body}</div></div>`;
   $('#sheet').innerHTML = `
-    <h2>Settings</h2>
-    <p class="sub">Saved on this phone.</p>
-    <div class="set-row">Appearance</div>
-    ${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone']], prefs.theme)}
-    <div class="set-row">Text size <span class="size-val" id="st-val">${Math.round(prefs.fs * 100)}%</span></div>
-    <div class="size-row"><span class="lo">A</span>
-      <input type="range" id="st-size" min="${FS_MIN}" max="${FS_MAX}" step="0.05" value="${prefs.fs}" aria-label="Text size">
-      <span class="hi">A</span></div>
-    <div class="preview"><b>RJ LC SHOVEL RH</b><span>This is how big the app's text will be.</span></div>
-    <div class="set-row">Contact badges</div>
-    ${seg('st-badge', AV_STYLES, prefs.badge)}
-    <div class="av-prev" id="st-badge-prev">${badgePreview()}</div>
-    <div class="set-row">TV cast</div>
-    ${seg('st-cast', [['straight', 'Straight to TV'], ['link', 'With a link']], prefs.cast)}
-    <div class="cast-body" id="st-cast-body">${castBody()}</div>
-    ${me.canAdmin ? '<button class="adv-open" id="st-adv"><span>Advanced</span><small>Admins</small> ›</button>' : ''}
-    <button id="st-done" style="width:100%;margin-top:16px;padding:13px;border-radius:10px;border:0;background:var(--blue);color:#fff;font:600 calc(14px * var(--fs)) 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.08em;cursor:pointer">Done</button>`;
+    <h2 class="set-title">Settings</h2>
+    <p class="sub">Saved on this phone. Tap a section to open it.</p>
+    ${mod('look', SET_ICONS.look, 'Appearance', lookSummary(), `
+      <div class="set-row">Theme</div>
+      ${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match phone']], prefs.theme)}
+      <div class="set-row">Text size <span class="size-val" id="st-val">${Math.round(prefs.fs * 100)}%</span></div>
+      <div class="size-row"><span class="lo">A</span>
+        <input type="range" id="st-size" min="${FS_MIN}" max="${FS_MAX}" step="0.05" value="${prefs.fs}" aria-label="Text size">
+        <span class="hi">A</span></div>
+      <div class="preview"><b>RJ LC SHOVEL RH</b><span>This is how big the app's text will be.</span></div>`)}
+    ${mod('badges', `<span id="sum-badge-ic">${avatar('2055551003')}</span>`, 'Contact badges', badgeSummary(), `
+      <div class="set-row">Pick a style</div>
+      <div class="bstyles" id="st-badge">${AV_STYLES.map(([v, l]) => `<button data-v="${v}" aria-pressed="${prefs.badge === v}">
+        ${avatarAs(v, '2055551003')}<b>${l}</b><small>${BADGE_NOTES[v]}</small></button>`).join('')}</div>
+      <div class="set-row">How your inbox will look</div>
+      <div class="av-prev" id="st-badge-prev">${badgePreview()}</div>`)}
+    ${mod('cast', SET_ICONS.cast, 'TV cast', castSummary(), `
+      ${seg('st-cast', [['straight', 'Straight to TV'], ['link', 'With a link']], prefs.cast)}
+      <div class="cast-body" id="st-cast-body">${castBody()}</div>`)}
+    ${me.canAdmin ? `<div class="smod"><button class="smod-h" id="st-adv"><span class="smod-ic">${SET_ICONS.adv}</span>
+        <span class="smod-t"><b>Advanced</b><small>Admins · service health and tools</small></span><i class="smod-chev">›</i></button></div>` : ''}
+    <button id="st-done" class="set-done">Done</button>`;
+  $('#sheet').querySelectorAll('.smod[data-mod] > .smod-h').forEach(h => h.onclick = () => {
+    const m = h.parentElement, key = m.dataset.mod, open = !m.classList.contains('open');
+    settingsOpen = open ? key : null;
+    $('#sheet').querySelectorAll('.smod[data-mod]').forEach(x => {
+      const on = x === m && open; x.classList.toggle('open', on); x.querySelector('.smod-h').setAttribute('aria-expanded', on);
+    });
+    if (open) setTimeout(() => m.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+  });
   $('#st-theme').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     prefs.theme = b.dataset.v; applyPrefs();
     $('#st-theme').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    $('#sum-look').textContent = lookSummary();
   };
   $('#st-size').oninput = e => {
     prefs.fs = Number(e.target.value);
     $('#st-val').textContent = Math.round(prefs.fs * 100) + '%';
     applyPrefs();
+    $('#sum-look').textContent = lookSummary();
   };
   $('#st-done').onclick = () => $('#dlg').close();
   if ($('#st-adv')) $('#st-adv').onclick = openAdvanced;
@@ -4617,6 +4667,7 @@ function openSettings() {
     savePref('badge', b.dataset.v); avCache.clear();
     $('#st-badge').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
     $('#st-badge-prev').innerHTML = badgePreview();
+    $('#sum-badges').textContent = badgeSummary(); $('#sum-badge-ic').innerHTML = avatar('2055551003');
     renderTexts.force = true; renderTexts();
   };
   $('#st-cast').onclick = e => {
@@ -4624,9 +4675,24 @@ function openSettings() {
     savePref('cast', b.dataset.v);
     $('#st-cast').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
     $('#st-cast-body').innerHTML = castBody(); castStatus();
+    $('#sum-cast').textContent = castSummary();
   };
   castStatus();
 }
+
+/* Which section is open (one at a time); remembered while the app is open. */
+let settingsOpen = null;
+const SET_ICONS = {
+  look: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  cast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+  adv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+};
+const BADGE_NOTES = { vapor: 'Colors on a color glow', neon: 'Colors on navy', classic: 'White on a color glow' };
+const lookSummary = () => `${{ dark: 'Dark', light: 'Light', auto: 'Matches phone' }[prefs.theme] || 'Dark'} · text ${Math.round(prefs.fs * 100)}%`;
+const badgeSummary = () => `${(AV_STYLES.find(x => x[0] === prefs.badge) || AV_STYLES[0])[1]} style`;
+const castSummary = () => prefs.cast === 'link' ? 'With a link: paste it, send it to the TV' : 'Straight to TV: copy the link for URLCast';
+/* One badge drawn in a given style, for the style picker. */
+function avatarAs(style, key) { const keep = prefs.badge; prefs.badge = style; const h = avatar(key); prefs.badge = keep; return h; }
 
 /* A row of sample badges in the picked style (made-up numbers, one of each glyph). */
 function badgePreview() {
